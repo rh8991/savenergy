@@ -1,321 +1,253 @@
 /* =====================================================================
-   Savenergy – group tablet app
+   Savenergy – group tablet. One scene (house + plots), a sheet per item,
+   and nothing is bought until the guide approves it.
    ===================================================================== */
 const $ = s => document.querySelector(s);
 const SESSION_KEY = 'sv-session';
 let session = null;      // {c: classCode, g: groupNumber}
-let S = null;            // group state
-let stack = [];          // navigation history
-let cur = null;
+let S = null;            // group state, saved to groups/g<N>
+let guide = {};          // the guide's branch: control, decisions, reset
+let sheet = null;        // open sheet: {name, k}
+let unwatch = null;
 
-const fresh = () => ({stations:[], cons:{}, exp:{}, answers:{}, ledger:[], feedback:null, created:Date.now(), done:false});
-function save(){ S.done = G.done(S); S.supply=G.supply(S); S.demand=G.demand(S); S.damage=G.damage(S); S.cash=G.cash(S); Sync.save(session.c, session.g, S); }
-function addLedger(amt, why){ S.ledger = S.ledger||[]; S.ledger.push({amt, why, at:Date.now()}); }
-const stationsOf = () => S.stations || (S.stations = []);
-const consOf = () => S.cons || (S.cons = {});
+const nis = n => n.toLocaleString() + ' ₪';
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const fresh = () => ({stations:[], cons:{}, ledger:[], exp:{}, prog:{}, meas:{}, answers:{}, reasons:{}, pick:{}, note:null, req:null, feedback:null, seen:false, won:false, created:Date.now(), resetSeen:Sync.resetAt(guide, session.g)});
+const save = () => { S.done = G.done(S); Sync.save(session.c, session.g, S); };
+const phaseEnd = () => { const c = guide.control||{}; return c.phase==='feedback' || !!(c.open||{})['g'+session.g]; };
+const MIN_TEXT = 10;
 
-/* ---------- navigation ---------- */
-function go(name, p={}, push=true){ if(push && cur) stack.push(cur); cur={name,p}; render(); }
-function back(){ cur = stack.pop() || {name:'dash',p:{}}; render(); }
-function home(){ stack=[]; cur={name:'dash',p:{}}; render(); }
+/* chosen model, or null while the group has not chosen (a single model needs no choice) */
+const picked = k => isStation(k) || CONSUMERS[k].options.length===1 ? 0 : S.pick[k]!=null ? S.pick[k] : null;
 
-function render(){
-  const v = VIEWS[cur.name](cur.p) || '';
-  const showBar = !['intro','join'].includes(cur.name);
+/* ---------- requests ---------- */
+function ask(kind, k){
+  if(S.req) return toast('כבר קראתם למדריך. אפשר לבטל את הבקשה הקודמת ולשלוח חדשה.');
+  const option = kind==='return' ? (isStation(k) ? 0 : S.cons[k]) : picked(k);
+  S.req = {id:newId(), kind, item:k, option, at:Date.now()};
+  if(S.note && S.note.item===k) S.note = null;
+  save(); closeSheet(); draw(); showWait();
+}
+/* applied once: the id must match the open request, and the request is cleared right away */
+function decide(d){
+  if(!S || !S.req || !d || d.id!==S.req.id) return;
+  const r = S.req, it = itemOf(r.item, r.option), k = r.item; S.req = null;
+  if(!d.ok){ S.note = {item:k, text:d.note||'דברו עם המדריך ותקנו.'}; save(); closeOver(); draw(); showRejected(r); return; }
+  if(r.kind==='buy'){
+    if(G.blocked(S, k, r.option)){ save(); closeOver(); draw(); return toast('אי אפשר להשלים את הקנייה. דברו עם המדריך.'); }
+    if(isStation(k)) S.stations.push(k); else S.cons[k] = r.option;
+    S.ledger.push({amt:-it.price, why:it.name, at:Date.now()});
+  } else {
+    if(isStation(k)) S.stations = S.stations.filter(x=>x!==k); else delete S.cons[k];
+    S.ledger.push({amt:it.price, why:'החזרה: '+it.name, at:Date.now()});
+  }
+  const won = G.done(S) && !S.won; if(won) S.won = true;
+  save(); if(sheet && sheet.k===k) closeSheet(); draw(k);
+  won ? showWin() : showApproved(r, it);
+}
+
+/* ---------- drawing ---------- */
+const dots = n => `<span class="dots" aria-label="${n} מתוך 5">${[0,1,2,3,4].map(i=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`;
+function draw(pop){
+  if(!session || !S) return drawIntro();
+  if(phaseEnd()) return drawEnd();
+  const sup=G.supply(S), dem=G.demand(S), dmg=G.damage(S), on=G.powered(S), max=Math.max(20, sup, dem);
+  const spot = (k, cls) => { const own=G.owns(S,k), it=itemOf(k, own&&!isStation(k)?S.cons[k]:0), req=S.req&&S.req.item===k;
+    const name = isStation(k) ? STATIONS[k].name : CONSUMERS[k].name;
+    const state = req ? '⏳ מחכים למדריך' : S.note&&S.note.item===k ? '✏️ לתיקון' : own ? `${it.amps}A${it.rate?' · '+it.rate:''}` : it.exp&&S.exp[it.exp] ? '✓ אפשר לקנות' : it.exp&&S.prog[it.exp]!=null ? '🔬 באמצע ניסוי' : isStation(k) ? nis(it.price) : 'פנוי';
+    return `<button class="spot ${cls} s-${k} ${own?'own':'empty'} ${req?'req':''} ${S.note&&S.note.item===k?'fix':''} ${pop===k?'pop':''}" data-a="open" data-k="${k}"><img src="${it.img}" alt=""><b>${name}</b><small>${state}</small></button>`; };
+  $('#app').className = `game p${Math.min(5,dmg)} ${on?'lit':''} ${dem>sup?'short':''}`;
   $('#app').innerHTML = `
-    <div id="bar">${showBar?`
-      ${cur.name!=='dash'?`<button class="homebtn" data-a="home" aria-label="בית">⌂</button><button class="backbtn" data-a="back" aria-label="חזור">↺</button>`:''}
-      <span class="badge-group" data-a="who"><span class="dot-sync ${Sync.status}"></span>קבוצה ${session.g}</span>`:''}
-    </div>
-    <div class="screen scr-${cur.name}">${v}</div>`;
-  $('#app .screen').scrollTop = 0;
+    <header class="hud">
+      <button class="who" data-a="who"><span class="dot-sync ${Sync.status}"></span>קבוצה ${session.g}</button>
+      <button class="gauge" data-a="calc" aria-label="מחשבון צריכה"><span class="gl">⚡ זרם <b>${dem}</b> בשימוש מתוך <b>${sup}</b> אמפר</span>
+        <span class="track"><i class="sup" style="width:${sup/max*100}%"></i><i class="dem" style="width:${dem/max*100}%"></i></span></button>
+      <button class="stat" data-a="calc"><small>כסף בשקית</small><b>${nis(G.cash(S))}</b></button>
+      <button class="stat" data-a="calc"><small>זיהום</small>${dots(dmg)}</button>
+    </header>
+    <main class="scene"><div class="sun"></div><div class="smog"></div>
+      <div class="plots right">${spot('coal','plot')}${spot('gas','plot')}</div>
+      <div class="home"><div class="roof"><span>savenergy</span></div><div class="rooms">${spot('ac','room')}${spot('lighting','room')}${spot('fridge','room')}${spot('hairdryer','room')}${spot('charger','room')}</div></div>
+      <div class="plots left">${spot('wind','plot')}${spot('solar','plot')}</div>
+    </main>
+    <footer class="foot"><button class="btn ghost" data-a="rules">כללים</button><p>${hint()}</p>
+      ${S.req?`<button class="btn wait" data-a="wait">⏳ ${itemOf(S.req.item,S.req.option).name}</button>`:''}</footer>`;
 }
-Sync.onStatus(s => { const d=document.querySelector('.dot-sync'); if(d) d.className='dot-sync '+s; });
+function hint(){
+  const short = G.demand(S)-G.supply(S), left = 5-G.count(S);
+  const mid = Object.keys(S.prog).find(e => !S.exp[e]);
+  if(S.won && G.done(S)) return '🎉 הבית עובד! אפשר לנסות לשפר אותו, או לחכות לסיום עם המדריך.';
+  if(S.req) return 'בזמן שמחכים אפשר להתחיל לחקור פריט אחר.';
+  if(S.note) return `המדריך ביקש תיקון ב<b>${isStation(S.note.item)?STATIONS[S.note.item].full:CONSUMERS[S.note.item].name}</b>: ${esc(S.note.text)}`;
+  if(mid) return `יש לכם ניסוי פתוח: <b>${EXPERIMENTS[mid].title}</b>. בואו נסיים אותו.`;
+  if(!G.count(S) && !S.stations.length) return 'לחצו על חדר כדי לבחור מכשיר, או על מגרש כדי להקים תחנת כוח.';
+  if(short>0) return `חסרים <b>${short} אמפר</b>. הוסיפו תחנת כוח או החליפו למכשיר חסכוני.`;
+  return left ? `נשארו עוד <b>${left}</b> מכשירים להכניס לבית.` : 'כל המכשירים בבית. בדקו את הזרם והזיהום.';
+}
 
-/* ---------- modals ---------- */
-let modalCb = null;
-function codeModal(title, check, onOk, placeholder='הקלידו קוד בן 3 ספרות'){
-  $('#modal').innerHTML = `<div class="box"><div class="lock">🔒</div><button class="x" data-a="mclose">✕</button>
-    <h3>${title}</h3><div class="inrow"><input id="mcode" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="${placeholder}"><button class="go" data-a="mok">›</button></div>
-    <div class="err" id="merr"></div></div>`;
-  $('#modal').classList.add('show');
-  modalCb = () => {
-    const v = $('#mcode').value.trim(); const r = check(v);
-    if(r === true){ closeModal(); onOk(v); }
-    else { $('#merr').textContent = typeof r==='string' ? r : 'הקוד שגוי, נסו שוב'; const b=$('#modal .box'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); $('#mcode').value=''; }
-  };
-  setTimeout(()=>$('#mcode').focus(), 60);
+/* ---------- sheet ---------- */
+function openSheet(name, k){ sheet = {name, k}; drawSheet(); }
+function closeSheet(){ sheet = null; $('#sheet').className = ''; $('#sheet').innerHTML = ''; }
+function drawSheet(keep){
+  if(!sheet) return; const y = keep && $('#sheet .body') ? $('#sheet .body').scrollTop : 0;
+  const [title, body, foot, cls] = SHEETS[sheet.name](sheet.k);
+  $('#sheet').className = 'show '+(cls||'');
+  $('#sheet').innerHTML = `<div class="back" data-a="close"></div><section class="panel ${keep?'':'in'}" role="dialog"><header><h2>${title}</h2><button class="x" data-a="close" aria-label="סגירה">✕</button></header><div class="body">${body}</div>${foot?`<footer>${foot}</footer>`:''}</section>`;
+  $('#sheet .body').scrollTop = y;
 }
-function confirmModal(title, okLabel, onOk){
-  $('#modal').innerHTML = `<div class="box"><button class="x" data-a="mclose">✕</button><h3>${title}</h3>
-    <div class="row"><button class="btn green" data-a="mok">${okLabel}</button><button class="btn ghost" data-a="mclose">ביטול</button></div></div>`;
-  $('#modal').classList.add('show');
-  modalCb = () => { closeModal(); onOk(); };
-}
-function closeModal(){ $('#modal').classList.remove('show'); modalCb = null; }
+const effect = (k,i) => { const p=G.preview(S,k,i), row=(l,a,b,bad)=>`<div class="${bad?'bad':''}"><span>${l}</span><span><bdi>${a}</bdi> ⬅ <b><bdi>${b}</bdi></b></span></div>`;
+  return `<div class="effect"><h4>מה יקרה אם נקנה</h4>${isStation(k)?row('זרם זמין',G.supply(S)+'A',p.supply+'A'):row('זרם בשימוש',G.demand(S)+'A',p.demand+'A',p.supply>0&&p.demand>p.supply)}
+    ${isStation(k)?row('זיהום',G.damage(S),p.damage,p.damage>=CONFIG.MAX_DAMAGE):''}${row('כסף',nis(G.cash(S)),nis(p.cash),p.cash<0)}</div>`; };
 
-/* ---------- views ---------- */
-const H = {
-  dots: (n, total=5) => `<span class="dots">${Array.from({length:total},(_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')}</span>`,
-  srcDots: () => `<span class="dots">${STATION_ORDER.map(k=>`<i style="${stationsOf().includes(k)?`background:${STATIONS[k].color}`:''}" title="${STATIONS[k].name}"></i>`).join('')}</span>`,
-  nav: (items) => `<div class="navrow">${items.map(([a,img,label])=>`<button class="iconbtn" data-a="${a}"><img src="${img}" alt="">${label}</button>`).join('')}</div>`,
-  calcIcon: IMG(42), consIcon: IMG(12), srcIcon: IMG(13)
+const SHEETS = {
+  item: k => {
+    const st=isStation(k), own=G.owns(S,k), pick=picked(k), it=itemOf(k, own&&!st?S.cons[k]:pick||0), title=st?STATIONS[k].full:CONSUMERS[k].name, busy=S.req&&S.req.item===k;
+    if(busy) return [title, `<img class="big" src="${it.img}" alt=""><p>קראתם למדריך. הבקשה מחכה לאישור.</p>`, `<button class="btn" data-a="wait">למסך ההמתנה</button>`];
+    if(own) return [title, `<img class="big" src="${it.img}" alt=""><p><b>${it.name}</b> כבר אצלכם. ${it.amps} אמפר${st?`, זיהום ${it.damage}`:''}.</p><p>התחרטתם? המדריך ייקח את הפריט ויחזיר לכם ${nis(it.price)}.</p>`,
+      `<button class="btn ghost" data-a="return" data-k="${k}">להחזיר למדריך</button>`];
+    const why = pick==null ? null : G.blocked(S,k,pick);
+    const note = S.note&&S.note.item===k ? `<div class="fixnote"><b>המדריך ביקש:</b> ${esc(S.note.text)}</div>` : '';
+    if(why==='damage') return [title, `<div class="warnbox"><img src="${IMG(15)}" alt=""><b>אזהרת נזק סביבתי חמור!</b><p>${it.name} תעלה את הזיהום ל-${G.preview(S,k,pick).damage}. המקסימום המותר הוא ${CONFIG.MAX_DAMAGE-1}.</p></div>
+      <p>כדי להוסיף אותה צריך קודם להחזיר תחנה מזהמת:</p>${S.stations.map(x=>`<button class="line" data-a="open" data-k="${x}"><img src="${STATIONS[x].img}" alt=""><span>${STATIONS[x].full}</span>${dots(STATIONS[x].damage)}</button>`).join('')}`,
+      it.exp&&!S.exp[it.exp] ? `<button class="btn ghost" data-a="exp" data-k="${it.exp}">לעשות בינתיים את הניסוי</button>` : ''];
+    const opts = st ? `<div class="one"><img src="${it.img}" alt=""><ul><li>מספקת <b>${it.amps} אמפר</b></li><li>מחיר <b>${nis(it.price)}</b></li><li>זיהום ${dots(it.damage)}</li></ul></div>`
+      : `<div class="opts">${CONSUMERS[k].options.map((o,i)=>`<button class="opt ${i===pick?'sel':''}" data-a="pick" data-k="${k}" data-i="${i}"><img src="${CONSUMERS[k].img}" alt=""><b>${o.label}</b>${o.rate?`<span>דירוג <i class="rate ${o.rate}">${o.rate}</i></span>`:''}<span>${o.amps} אמפר</span>${o.watt?`<span>${o.watt} ואט</span>`:''}<strong>${nis(o.price)}</strong></button>`).join('')}</div>`;
+    const E = it.exp && EXPERIMENTS[it.exp], doneE = E && S.exp[it.exp];
+    const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'קודם צופים בניסוי של המדריך':'קודם עושים ניסוי'}</b><span>${E.title} · ${E.steps.length+1} שלבים</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
+      : `<label class="step"><b>למה בחרתם ${st?'בתחנה הזאת':'בזה'}?</b><textarea data-f="reason" data-k="${k}" rows="3" maxlength="400" placeholder="כתבו משפט אחד. המדריך יקרא אותו.">${esc(S.reasons[k]||'')}</textarea></label>`;
+    return [title, note+opts+learn+(pick==null?'':effect(k,pick)), why==='cash' ? '<p class="bad">אין מספיק כסף לקנייה הזאת.</p>' : `<button class="btn ${it.exp&&!S.exp[it.exp]?'ghost':'green'}" data-a="call" data-k="${k}">🙋 קראו למדריך${pick==null?'':' · '+nis(it.price)}</button>`];
+  },
+  exp: k => {
+    const E=EXPERIMENTS[k], n=E.steps.length, i=Math.min(S.prog[k]||0, n), m=S.meas[k]||{};
+    const bar = `<div class="progress">${Array.from({length:n+1},(_,x)=>`<i class="${x<=i?'on':''}"></i>`).join('')}</div>`;
+    const prev = i ? `<button class="btn ghost" data-a="step" data-d="-1">הקודם</button>` : '';
+    if(i<n){ const s=E.steps[i], F=(MEASURE[k]||{})[i]||[];
+      return [E.title, `${bar}<div class="two"><div class="pics"><img src="${s.img}" alt="">${s.img2?`<img src="${s.img2}" alt="">`:''}</div><div><p>${s.text}</p>
+        ${F.map(f=>`<div class="field"><b>${f.label}</b>${f.type==='num'?`<input data-f="meas" data-id="${f.id}" inputmode="decimal" maxlength="7" autocomplete="off" value="${m[f.id]!=null?m[f.id]:''}" placeholder="אמפר">`:`<span class="picks">${f.o.map(o=>`<button class="${m[f.id]===o?'sel':''}" data-a="meas" data-id="${f.id}" data-v="${o}">${o}</button>`).join('')}</span>`}</div>`).join('')}</div></div>`,
+        `${prev}<button class="btn" data-a="step" data-d="1">הבא</button>`, 'wide']; }
+    const reads=G.readings(S,k);
+    return [E.title, `${bar}<h3>מה גילינו?</h3>${reads.length?`<ul class="reads">${reads.map(r=>`<li>${r.label} <b>${esc(r.value)}</b></li>`).join('')}</ul>`:''}<label class="step"><b>${E.question}</b><textarea data-f="answer" data-k="${k}" rows="5" maxlength="800" placeholder="כתבו במילים שלכם">${esc((S.answers[k]||{}).text||'')}</textarea></label>`,
+      `${prev}<button class="btn green" data-a="expDone">סיימנו את הניסוי</button>`, 'wide'];
+  },
+  calc: () => { const sup=G.supply(S), dem=G.demand(S), left=sup-dem;
+    const row=(k,i)=>{ const it=itemOf(k,i); return `<button class="line" data-a="open" data-k="${k}"><img src="${it.img}" alt=""><span>${it.name}${it.rate?` <i class="rate ${it.rate}">${it.rate}</i>`:''}</span><b>${it.amps}A</b></button>`; };
+    return ['מחשבון צריכה', `<h3>תחנות הכוח מספקות ${sup} אמפר</h3>${S.stations.map(k=>row(k)).join('')||'<p>עוד אין תחנות.</p>'}
+      <h3>המכשירים צורכים ${dem} אמפר</h3>${CONS_ORDER.filter(k=>S.cons[k]!=null).map(k=>row(k,S.cons[k])).join('')||'<p>עוד אין מכשירים.</p>'}
+      <p class="sum ${left<0?'bad':''}">${left<0?`חסרים ${-left} אמפר. המכשירים לא יכולים לעבוד יחד.`:`נשארו ${left} אמפר פנויים.`}</p><p>כדי להחזיר פריט ולקבל כסף, לחצו עליו.</p>`]; },
+  rules: () => ['כללי המשחק', RULES_HTML]
 };
 
-const VIEWS = {
-  intro: () => `<div class="intro" style="height:100%;display:flex;align-items:center;justify-content:center">
-    <div class="card"><div class="logos"><img src="${IMG(1)}" alt="טכנודע"><img src="${IMG(2)}" alt="לוויתן"></div>
-    <div class="logo-text">savenergy</div><p>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</p>
-    <button class="btn" data-a="go" data-to="join">התחל ▸</button></div></div>`,
+/* ---------- full-screen moments ---------- */
+function over(html, cls=''){ $('#over').className='show '+cls; $('#over').innerHTML=`<div class="box">${html}</div>`; }
+function closeOver(){ $('#over').className=''; $('#over').innerHTML=''; }
+function showWait(){ if(!S.req) return; const r=S.req, it=itemOf(r.item,r.option), ret=r.kind==='return';
+  over(`<img class="big" src="${it.img}" alt=""><h2>🙋 המדריך בדרך אליכם</h2><ol><li>${ret?`הכינו את <b>${it.name}</b> להחזרה.`:`הכינו <b>${nis(it.price)}</b> בשטרות.`}</li><li>${ret?'חשבו מה תרצו במקום.':'בחרו מי מסביר למה בחרתם ומה גיליתם.'}</li></ol>
+    <div class="row"><button class="btn" data-a="overClose">להמשיך בינתיים</button><button class="btn ghost" data-a="cancel">לבטל את הבקשה</button></div><small class="hold">למדריך: לחיצה ארוכה כאן לאישור בטאבלט</small>`, 'waiting'); }
+function showApproved(r, it){ const st=isStation(r.item), ret=r.kind==='return';
+  over(`<h2>${ret?'הפריט הוחזר':'✅ המדריך אישר!'}</h2><img class="${st?'film':'big'}" src="${st?G.house(S):it.img}" alt=""><p>${ret?`קיבלתם בחזרה ${nis(it.price)}.`:st?`${it.name} מספקת לבית ${it.amps} אמפר.`:`${it.name} נכנס לבית.`}</p><div class="row"><button class="btn" data-a="overClose">המשך</button></div>`); }
+function showRejected(r){ over(`<h2>עוד רגע מגיעים לשם</h2><p>המדריך ביקש:</p><p class="fixnote">${esc(S.note.text)}</p><div class="row"><button class="btn" data-a="overOpen" data-k="${r.item}">לתקן עכשיו</button><button class="btn ghost" data-a="overClose">אחר כך</button></div>`); }
+function showWin(){ over(`<h2>🎉 הבית שלכם עובד!</h2><img class="film" src="${G.house(S)}" alt=""><p>כל 5 המכשירים פועלים יחד. זיהום: ${G.damage(S)}. כסף שנשאר: <b>${nis(G.cash(S))}</b>.</p><p>הקבוצה המנצחת היא זו שהבית שלה עובד ונשאר לה הכי הרבה כסף.</p><div class="row"><button class="btn" data-a="overClose">חזרה לבית</button></div>`); }
+function showCode(title, check, ok){ over(`<h2>${title}</h2><input id="mcode" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="קוד"><p class="bad" id="merr"></p><div class="row"><button class="btn" data-a="codeOk">אישור</button><button class="btn ghost" data-a="codeNo">ביטול</button></div>`);
+  codeCb = v => { if(check(v)) ok(); else { $('#merr').textContent='הקוד שגוי'; $('#mcode').value=''; } }; $('#mcode').focus(); }
+let codeCb = null, toastT = null;
+const guideCode = v => { const c=(guide.control||{}).guideCode; return v!=='' && v===String(c||CONFIG.TEACHER_PIN); };
+function toast(t){ const e=$('#toast'); e.textContent=t; e.className='show'; clearTimeout(toastT); toastT=setTimeout(()=>e.className='',3500); }
 
-  join: () => `<h1 class="title">לחצו על מס' הקבוצה שקיבלתם מהמורה</h1>
-    <div class="join-class"><span class="white" style="font-weight:800">קוד כיתה:</span><input id="classcode" class="codein" inputmode="numeric" maxlength="6" value="${esc(new URLSearchParams(location.search).get('class')||'')}" placeholder="----"></div>
-    <div class="groups">${Array.from({length:Math.min(16,CONFIG.GROUPS)},(_,i)=>`<button data-a="join" data-g="${i+1}"><img src="${IMG(16+i)}" alt="קבוצה ${i+1}"></button>`).join('')}</div>
-    <p class="sub" id="joinerr"></p>`,
-
-  dash: () => {
-    const sup=G.supply(S), dmg=G.damage(S), pct=G.percent(S);
-    return `<div class="dash">
-      <div class="card ctrl">
-        <button class="start" data-a="go" data-to="calc"><img src="${IMG(6)}" alt="">התחל</button>
-        <div class="info">
-          <div class="boxes"><div class="box">זרם עבודה<b>${sup}</b>אמפר</div><div class="box">צרכנים<b>${Object.keys(consOf()).length}/5</b>${G.demand(S)} אמפר</div></div>
-          <div class="pct">אחוז ביצוע – אנרגיה: ${pct}%<div class="bar"><i style="width:${pct}%"></i></div></div>
-        </div>
-        ${S.done?`<div class="donebanner">🎉 כל הכבוד! כל הצרכנים בבית פועלים</div>`:''}
-      </div>
-      <div class="card house">
-        <h2>savenergy</h2>
-        <div class="pic"><img src="${G.house(S)}" alt="הבית"><button class="fb" data-a="go" data-to="feedback"><span>✎</span>משוב למילוי בסוף השיעור</button></div>
-        <button class="meterrow" data-a="go" data-to="calc"><span class="lbl">רמת נזק סביבתי</span>${H.dots(dmg)}</button>
-        <button class="meterrow" data-a="go" data-to="calc"><span class="lbl">מקורות אנרגיה</span>${H.srcDots()}</button>
-      </div>
-      <div class="card tabs">
-        <div class="tabbar"><button data-a="go" data-to="consumers">רכוש צרכנים</button><button data-a="go" data-to="stations">הוסף מקורות אנרגיה</button><button data-a="go" data-to="build">הוראות להקמת בית</button></div>
-        <div class="tabbody"><button class="bigbtn" data-a="go" data-to="rules">כללי<br>המשחק</button><button class="bigbtn" data-a="go" data-to="calc">מחשבון<br>צריכה</button></div>
-      </div></div>`;
-  },
-
-  rules: () => `<div class="content single"><div class="txt"><h2>כללי המשחק:</h2>${RULES_HTML}</div></div>`,
-
-  build: () => `<div class="content"><div class="txt"><h2>הקמת הבית</h2><p>הקימו את הבית כמתואר בסרטון. את הצרכנים שתאספו במהלך המשחק מקמו בתוך הבית, ואת תחנות הכוח מסביבו.</p>
-    ${H.nav([['go:consumers',H.consIcon,'רכוש צרכנים'],['go:stations',H.srcIcon,'הוסף מקורות אנרגיה']])}</div>
-    <div class="media"><img src="${IMG(63)}" alt="הקמת הבית"></div></div>`,
-
-  /* ----- energy sources (slide 3) ----- */
-  stations: () => {
-    const cell = (k, area) => { const s=STATIONS[k]; const own=stationsOf().includes(k);
-      return `<div class="cell" style="grid-area:${area}"><button class="item" data-a="station" data-k="${k}">${own?'<span class="own">✓ ברשותכם</span>':''}<img src="${s.img}" alt=""><span class="nm">${s.name}</span><span class="meta">${s.amps} אמפר<br>עלות הפעלה: ${s.price} ש"ח</span></button></div>`; };
-    return `<div class="ring">
-      ${cell('coal','r1')}${cell('gas','r2')}${cell('wind','l1')}${cell('solar','l2')}
-      <div class="mid"><h1 class="title">לחצו על מקור האנרגיה שברצונכם להוסיף לביתכם</h1><img class="housepic" src="${IMG(8)}" alt="">
-        ${H.nav([['go:consumers',H.consIcon,'רכוש צרכנים'],['go:calc',H.calcIcon,'מחשבון צריכה']])}</div></div>`;
-  },
-
-  /* pay for a station (slides 5/9) */
-  payStation: ({k}) => { const s=STATIONS[k]; const have=stationsOf();
-    return `<div class="content single" style="text-align:center"><h1 class="title">שלמו למורה ${s.price} ש"ח וקבלו ממנו את קוד הקנייה</h1>
-      <p class="sub">התחנות שכבר ברשותכם: ${have.length?have.map(x=>STATIONS[x].name).join(' + '):'אין'}</p>
-      <p class="sub">לחצו על התחנה כדי להפעילה</p>
-      <div style="display:flex;justify-content:center"><button class="item" data-a="buyStation" data-k="${k}"><img src="${s.img}" alt=""><span class="nm">${s.name}</span></button></div></div>`; },
-
-  /* severe pollution warning (slides 13/14/33) */
-  warning: () => `<div class="content"><div class="txt" style="text-align:center"><img src="${IMG(15)}" alt="" style="width:clamp(90px,16vmin,170px)">
-      <div class="warnbox">אזהרת נזק סביבתי חמור!<br>אין באפשרותכם להוסיף עוד תחנות כוח – עברתם את מכסת הנזק המותרת.<br>מומלץ להזדכות על תחנות מזהמות!</div>
-      <p>החזירו את התחנה למורה וקבלו את כספכם בחזרה, ובחרו תחנת כוח אחרת.</p>
-      <div class="row"><button class="btn" data-a="go" data-to="stations">בחרו תחנת כוח אחרת</button><button class="btn ghost" data-a="go" data-to="calc">התחנות שלי</button></div></div>
-    <div class="media"><img src="${IMG(14)}" alt=""></div></div>`,
-
-  /* ----- consumers (slide 20) ----- */
-  consumers: () => {
-    const cell = (k, area) => { const c=CONSUMERS[k]; const own=consOf()[k]!=null;
-      return `<div class="cell" style="grid-area:${area}"><button class="item cons" data-a="consumer" data-k="${k}">${own?'<span class="own">✓</span>':''}<img src="${c.img}" alt=""><span class="nm">${c.name}</span></button></div>`; };
-    return `<div class="ring cons">
-      ${cell('fridge','r1')}${cell('charger','r2')}${cell('ac','l1')}${cell('lighting','l2')}${cell('hairdryer','l3')}
-      <div class="mid"><h1 class="title">לחצו על המכשיר שברצונכם לרכוש לביתכם</h1><img class="housepic" src="${IMG(35)}" alt="">
-        ${H.nav([['go:stations',H.srcIcon,'הוסף מקורות אנרגיה'],['go:calc',H.calcIcon,'מחשבון צריכה']])}</div></div>`;
-  },
-
-  consumer: ({k}) => { const c=CONSUMERS[k];
-    const opts = c.options.map((o,i)=>`<div class="opt"><img src="${c.img}" alt=""><div class="body"><b>${o.label}</b>${o.rate?`: דירוג אנרגטי <span class="rate ${o.rate}">${o.rate}</span>`:''}<br>
-      ${o.watt?`הספק: ${o.watt} ואט<br>`:''}זרם עבודה: ${o.amps} אמפר<br>מחיר: ${o.price} ש"ח</div>
-      ${c.exp?'':`<button class="btn green" data-a="buyCons" data-k="${k}" data-i="${i}">רכשנו</button>`}</div>`).join('');
-    const head = c.exp
-      ? `<h2>שימו לב!</h2><p>על מנת לרכוש מוצר זה עליכם לבצע ניסוי. לחצו על "הוראות הניסוי" להמשך.</p><div class="row" style="justify-content:flex-start"><button class="btn" data-a="exp" data-k="${c.exp}" data-next="consCode:${k}">🔬 הוראות הניסוי</button></div>`
-      : `<p>שלמו למורה וקבלו את המוצר. לאחר מכן לחצו "רכשנו" ליד המוצר שקניתם – הוא יתעדכן במחשבון הצריכה של הקבוצה.</p>`;
-    return `<div class="content"><div class="txt">${head}
-      ${H.nav([['go:consumers',H.consIcon,'רכוש צרכנים נוספים'],['go:stations',H.srcIcon,'הוסף מקורות אנרגיה'],['go:calc',H.calcIcon,'מחשבון צריכה']])}</div>
-      <div class="txt"><div class="opts">${opts}</div>${c.note?`<p class="mini">${c.note}</p>`:''}</div></div>`; },
-
-  /* after the hairdryer / lighting experiment: get code, then choose which model was bought */
-  consCode: ({k}) => { const c=CONSUMERS[k];
-    return `<div class="content single" style="text-align:center"><h1 class="title">${c.name}</h1>
-      <p class="sub">${EXPERIMENTS[c.exp].after}</p>
-      <div style="display:flex;justify-content:center"><button class="item cons" data-a="consCodeEnter" data-k="${k}"><img src="${c.img}" alt=""><span class="nm">לחצו להקלדת קוד הרכישה</span></button></div></div>`; },
-  consChoose: ({k}) => { const c=CONSUMERS[k];
-    return `<div class="content single"><div class="txt"><h2>איזה ${c.name} רכשתם?</h2><div class="opts">${c.options.map((o,i)=>`<div class="opt"><img src="${c.img}" alt=""><div class="body"><b>${o.label}</b>: דירוג <span class="rate ${o.rate}">${o.rate}</span><br>זרם עבודה: ${o.amps} אמפר · מחיר: ${o.price} ש"ח</div><button class="btn green" data-a="pickCons" data-k="${k}" data-i="${i}">זה מה שקנינו</button></div>`).join('')}</div></div></div>`; },
-  thanks: ({k}) => { const c=CONSUMERS[k];
-    return `<div class="content"><div class="txt"><h2>${c.name}</h2><p>תודה על רכישת ה${c.name}. מקווים כי רכשתם חכם.<br>בדקו במחשבון הצריכה את מצבכם.</p>
-      ${H.nav([['go:consumers',H.consIcon,'רכוש צרכנים נוספים'],['go:stations',H.srcIcon,'הוסף מקורות אנרגיה'],['go:calc',H.calcIcon,'מחשבון צריכה']])}</div>
-      <div class="media"><img src="${c.img}" alt="" style="max-height:40vh"></div></div>`; },
-
-  /* ----- experiments ----- */
-  exp: ({k, i=0, next}) => { const E=EXPERIMENTS[k]; const n=E.steps.length;
-    if(i < n){ const st=E.steps[i];
-      return `<div class="content"><div class="txt"><h2>${E.title}</h2><div class="steps">שלב ${i+1} מתוך ${n+1}</div><p>${st.text}</p>
-        <div class="row" style="justify-content:flex-start"><button class="btn" data-a="expStep" data-d="1">הבא ⬅</button>${i>0?`<button class="btn ghost" data-a="expStep" data-d="-1">הקודם</button>`:''}</div></div>
-        <div class="media"><img src="${st.img}" alt="">${st.img2?`<img src="${st.img2}" alt="" style="max-height:24vh">`:''}</div></div>`; }
-    const prev = (S.answers||{})[k];
-    return `<div class="content single"><div class="txt"><h2>${E.title} – סיכום</h2><div class="steps">שלב ${n+1} מתוך ${n+1}</div>
-      <p><b>${E.question}</b></p><textarea class="ans" id="ans" placeholder="הקלידו כאן את תשובתכם...">${esc(prev?prev.text:'')}</textarea>
-      <p>לחצו על "שליחה". התשובה תגיע לדף המורה – גשו אל המורה וודאו שהיא הגיעה.</p>
-      <div class="row" style="justify-content:flex-start"><button class="btn green" data-a="expSend">שליחה ✉</button><button class="btn ghost" data-a="expStep" data-d="-1">הקודם</button></div></div></div>`; },
-
-  expDone: ({next}) => `<div class="content single" style="text-align:center"><h1 class="title">כל הכבוד על ביצוע הניסוי!</h1><p class="sub">התשובה נשלחה למורה.</p>
-    <div class="row"><button class="btn" data-a="go" data-to="${next.split(':')[0]}" data-k="${next.split(':')[1]||''}">המשך ⬅</button></div></div>`,
-
-  /* ----- consumption calculator (replaces the per-group Google Sheet) ----- */
-  calc: () => { const cons=consOf(); let cum=0; const sup=G.supply(S);
-    const rows = CONS_ORDER.map((k,n)=>{ const c=CONSUMERS[k]; const i=cons[k];
-      if(i==null) return `<tr><td>${n+1}</td><td class="mini">ללא בחירה (${c.name})</td><td>0</td><td>${cum}</td><td></td></tr>`;
-      const o=c.options[i]; cum+=o.amps;
-      return `<tr><td>${n+1}</td><td>${o.label} ${o.rate?`<span class="rate ${o.rate}">${o.rate}</span>`:''}</td><td>${o.amps}</td><td>${cum}</td><td><button class="refund" data-a="refundCons" data-k="${k}">↩ החזרה</button></td></tr>`; }).join('');
-    const left = sup - cum;
-    return `<div class="content" style="align-items:start"><div class="txt"><h2>מחשבון צריכה – קבוצה ${session.g}</h2>
-      <table class="calc"><tr><th>צרכן</th><th>מוצר</th><th>זרם (אמפר)</th><th>זרם מצטבר</th><th></th></tr>${rows}
-      <tr class="tot"><td colspan="2">זרם זמין מתחנות הכוח</td><td colspan="3">${sup} אמפר</td></tr>
-      <tr class="tot"><td colspan="2">זרם נותר</td><td colspan="3" class="${left<0?'neg':''}">${left} אמפר</td></tr></table>
-      <p>${left<0?`⚠️ חסרים לכם ${-left} אמפר – הוסיפו מקורות אנרגיה או בחרו צרכנים חסכוניים יותר.`:G.allCons(S)?'✅ כל 5 הצרכנים פועלים בו־זמנית!':'המשיכו לרכוש צרכנים – צריך 5.'}</p></div>
-      <div class="txt"><h2>תחנות הכוח שלכם</h2>
-      <table class="calc"><tr><th>תחנה</th><th>זרם</th><th>נזק סביבתי</th><th></th></tr>
-      ${stationsOf().length?stationsOf().map(k=>`<tr><td>${STATIONS[k].full}</td><td>${STATIONS[k].amps}</td><td>${STATIONS[k].damage}</td><td><button class="refund" data-a="refundStation" data-k="${k}">↩ החזרה</button></td></tr>`).join(''):'<tr><td colspan="4">עדיין אין תחנות</td></tr>'}
-      <tr class="tot"><td>סה"כ</td><td>${sup}</td><td>${G.damage(S)}</td><td></td></tr></table>
-      <p class="mini">קניתם והתחרטתם? לחצו "החזרה", החזירו את הפריט למורה וקבלו את כספכם בחזרה עם קוד ההחזרה.</p>
-      ${H.nav([['go:consumers',H.consIcon,'רכוש צרכנים'],['go:stations',H.srcIcon,'הוסף מקורות אנרגיה']])}</div></div>`; },
-
-  feedback: () => { const f=S.feedback||{};
-    return `<div class="content single"><div class="txt"><h2>משוב – שיעור חוסכים באנרגיה</h2><p>תלמידים יקרים, אנא מלאו משוב זה ברצינות ובסבלנות. מטרת המשוב היא לשפר עבורכם את השיעור.</p>
-      ${FEEDBACK.map(q=>`<div class="note"><b>${q.q}${q.req?' *':''}</b><br>${q.type==='radio'
-        ? q.o.map((o,i)=>`<label style="display:block;padding:6px 0"><input type="radio" name="${q.id}" value="${i}" ${f[q.id]==o?'checked':''} style="width:22px;height:22px;vertical-align:middle"> ${o}</label>`).join('')
-        : `<textarea class="ans" style="min-height:4em" id="fb_${q.id}">${esc(f[q.id]||'')}</textarea>`}</div>`).join('')}
-      <p id="fberr" style="color:#ffe7a0;font-weight:800"></p>
-      <div class="row"><button class="btn green" data-a="fbSend">שליחה ✉</button></div></div></div>`; },
-
-  fbDone: () => `<div class="content single" style="text-align:center"><h1 class="title">תודה על המשוב!</h1><div class="row"><button class="btn" data-a="home">חזרה ללוח הבקרה</button></div></div>`,
-
-  win: () => `<div class="content"><div class="txt" style="text-align:center"><h2>🎉 כל הכבוד!</h2><p>הצלחתם להפעיל את כל הצרכנים בבית בו־זמנית – המשימה הושלמה!</p>
-      <p>רמת הנזק הסביבתי שלכם: ${G.damage(S)}. ספרו את הכסף שנשאר לכם והראו למורה – הקבוצה עם הכי הרבה כסף מנצחת.</p>
-      <div class="row"><button class="btn" data-a="home">ללוח הבקרה</button><button class="btn ghost" data-a="go" data-to="feedback">משוב לסוף השיעור</button></div></div>
-    <div class="media"><img src="${G.house(S)}" alt=""></div></div>`
-};
+/* ---------- start and end ---------- */
+function drawIntro(){
+  closeSheet(); $('#app').className='plain';
+  const code = new URLSearchParams(location.search).get('class')||'';
+  $('#app').innerHTML = `<div class="card intro"><div class="logos"><img src="${IMG(1)}" alt="טכנודע"><img src="${IMG(2)}" alt="לוויתן"></div><h1 class="logo-text">savenergy</h1>
+    <label class="cc">קוד כיתה <input id="classcode" inputmode="numeric" maxlength="6" autocomplete="off" value="${esc(code)}" placeholder="----"></label><p>לחצו על מספר הקבוצה שלכם</p>
+    <div class="groups">${Array.from({length:Math.min(16,CONFIG.GROUPS)},(_,i)=>`<button data-a="join" data-g="${i+1}"><img src="${IMG(16+i)}" alt="קבוצה ${i+1}"></button>`).join('')}</div><p id="joinerr" class="bad"></p>
+    <small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`;
+}
+function showBuild(){ over(`<h2>בונים בית שעובד</h2><div class="two"><img src="${IMG(63)}" alt="הקמת הבית"><ol><li>הקימו את הבית מהערכה, כמו בסרטון.</li><li>הכניסו 5 מכשירים ותחנות כוח שיפעילו את כולם יחד.</li><li>יש לכם <b>${nis(CONFIG.BUDGET)}</b>. קונים רק דרך המדריך, אחרי שחקרתם.</li><li>שמרו על זיהום נמוך מ-${CONFIG.MAX_DAMAGE} ועל כמה שיותר כסף.</li></ol></div><div class="row"><button class="btn green" data-a="start">מתחילים</button></div>`, 'build'); }
+let fbOpen = false;
+function drawEnd(){
+  closeSheet(); $('#app').className='plain'; const f=S.feedback, d=S.fbDraft||{};
+  if(f){ $('#app').innerHTML=`<div class="card end"><h1>תודה על המשוב!</h1><p>סיימתם את הפעילות. החזירו את הציוד למדריך.</p></div>`; return; }
+  if(!fbOpen){ $('#app').innerHTML=`<div class="card end"><h1>${G.done(S)?'🎉 הבית שלכם עובד!':'סיימנו לשחק'}</h1><img class="film" src="${G.house(S)}" alt="">
+      <div class="sumrow"><div><b>${G.count(S)}/5</b>מכשירים</div><div><b>${G.demand(S)}/${G.supply(S)}</b>אמפר</div><div><b>${G.damage(S)}</b>זיהום</div><div><b>${nis(G.cash(S))}</b>נשארו</div></div>
+      <p>ספרו את השטרות בשקית ובדקו שהסכום מתאים.</p><button class="btn" data-a="fbOpen">למשוב הסיום</button></div>`; return; }
+  $('#app').innerHTML=`<div class="card end fb"><h1>משוב – חוסכים באנרגיה</h1><p>ענו ברצינות ובסבלנות. התשובות עוזרות לנו לשפר את השיעור. שאלות עם * הן חובה.</p>
+    ${FEEDBACK.map(q=>`<fieldset><legend>${q.q}${q.req?' *':''}</legend>${q.type==='radio'?q.o.map((o,i)=>`<label><input type="radio" name="${q.id}" data-f="fb" data-k="${q.id}" value="${i}" ${d[q.id]===o?'checked':''}>${o}</label>`).join(''):`<textarea data-f="fb" data-k="${q.id}" rows="3" maxlength="800" aria-label="${q.q}">${esc(d[q.id]||'')}</textarea>`}</fieldset>`).join('')}
+    <p id="fberr" class="bad"></p><button class="btn green" data-a="fbSend">שליחת המשוב</button></div>`;
+}
 
 /* ---------- actions ---------- */
-function afterChange(){ const was=S.done; save(); if(S.done && !was){ go('win'); return true; } return false; }
-
 const ACTIONS = {
-  home, back,
-  go: el => { const to=el.dataset.to; go(to, el.dataset.k?{k:el.dataset.k}:{}); },
-  mok: () => modalCb && modalCb(),
-  mclose: closeModal,
-  who: () => codeModal('החלפת קבוצה – קוד מורה', v => v===CONFIG.TEACHER_PIN, () => { localStorage.removeItem(SESSION_KEY); session=null; S=null; stack=[]; go('join',{},false); }, 'קוד מורה'),
-
-  join: async el => {
-    const c = $('#classcode').value.trim(); const g = +el.dataset.g;
-    if(!/^\d{3,6}$/.test(c)){ $('#joinerr').textContent='הקלידו את קוד הכיתה שהמורה נתן'; $('#classcode').classList.add('shake'); setTimeout(()=>$('#classcode').classList.remove('shake'),400); return; }
-    session = {c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    S = Object.assign(fresh(), (await Sync.load(c, g)) || {}); save();
-    stack=[]; go('dash',{},false);
-  },
-
-  station: el => { const k=el.dataset.k, s=STATIONS[k];
-    if(stationsOf().includes(k)) return confirmModal(`${s.full} כבר ברשותכם. רוצים להחזיר אותה למורה?`, '↩ החזרה', () => refund('station', k));
-    if(s.exp && !(S.exp||{})[s.exp]) return go('exp', {k:s.exp, i:0, next:'payStation:'+k});
-    go('payStation', {k});
-  },
-  buyStation: el => { const k=el.dataset.k, s=STATIONS[k]; const after=[...stationsOf(), k];
-    codeModal(`שלמו למורה ${s.price} ש"ח<br>וקבלו ממנו קוד קנייה`, v => v===G.stationCode(after), () => {
-      if(after.includes('coal') && after.length>1 || after.reduce((a,x)=>a+STATIONS[x].damage,0) >= CONFIG.MAX_DAMAGE){ go('warning'); return; }
-      S.stations = after; addLedger(-s.price, s.full);
-      if(!afterChange()) home();
-    });
-  },
-
-  consumer: el => { const k=el.dataset.k, c=CONSUMERS[k];
-    if(consOf()[k]!=null) return confirmModal(`${c.options[consOf()[k]].label} כבר ברשותכם. רוצים להחזיר אותו למורה?`, '↩ החזרה', () => refund('cons', k));
-    go('consumer', {k});
-  },
-  buyCons: el => { const k=el.dataset.k, i=+el.dataset.i, o=CONSUMERS[k].options[i];
-    confirmModal(`שילמתם למורה ${o.price} ש"ח וקיבלתם את המוצר "${o.label}"?`, 'כן, קיבלנו', () => {
-      consOf()[k]=i; addLedger(-o.price, o.label); if(!afterChange()) go('thanks',{k});
-    });
-  },
-  consCodeEnter: el => { const k=el.dataset.k;
-    codeModal('שלמו למורה וקבלו ממנו<br>את קוד הרכישה', v => v===CODES[k], () => go('consChoose',{k}));
-  },
-  pickCons: el => { const k=el.dataset.k, i=+el.dataset.i, o=CONSUMERS[k].options[i];
-    consOf()[k]=i; addLedger(-o.price, o.label); if(!afterChange()) go('thanks',{k});
-  },
-
-  exp: el => {
-    const k=el.dataset.k; const next=el.dataset.next;
-    if((S.exp||{})[k]) { const [to,kk]=next.split(':'); return go(to,{k:kk}); }
-    go('exp', {k, i:0, next});
-  },
-  expStep: el => { cur.p.i = Math.max(0, (cur.p.i||0) + (+el.dataset.d)); render(); },
-  expSend: () => { const v=$('#ans').value.trim(); if(!v){ $('#ans').classList.add('shake'); setTimeout(()=>$('#ans').classList.remove('shake'),400); return; }
-    S.exp = S.exp||{}; S.answers = S.answers||{};
-    S.exp[cur.p.k]=true; S.answers[cur.p.k]={text:v, at:Date.now()}; save();
-    go('expDone', {next:cur.p.next});
-  },
-
-  refundStation: el => refund('station', el.dataset.k),
-  refundCons: el => refund('cons', el.dataset.k),
-
-  fbSend: () => { const f={}; let missing=false;
-    FEEDBACK.forEach(q=>{ if(q.type==='radio'){ const r=document.querySelector(`input[name="${q.id}"]:checked`); f[q.id]=r?q.o[+r.value]:''; }
-      else f[q.id]=$('#fb_'+q.id).value.trim(); if(q.req && !f[q.id]) missing=true; });
-    if(missing){ $('#fberr').textContent='יש למלא את כל השאלות המסומנות בכוכבית (*)'; return; }
-    f.at=Date.now(); S.feedback=f; save(); go('fbDone');
-  }
+  open: el => { closeOver(); openSheet('item', el.dataset.k); },
+  close: () => { save(); closeSheet(); draw(); },
+  calc: () => openSheet('calc'), rules: () => openSheet('rules'),
+  pick: el => { S.pick[el.dataset.k]=+el.dataset.i; save(); drawSheet(true); },
+  exp: el => { const k=el.dataset.k; if(S.prog[k]==null || S.exp[k]) S.prog[k]=S.exp[k]?EXPERIMENTS[k].steps.length:0; save(); sheet={name:'exp', k, from:sheet&&sheet.k}; drawSheet(); },
+  meas: el => { const k=sheet.k; (S.meas[k]=S.meas[k]||{})[el.dataset.id]=el.dataset.v; save(); drawSheet(true); },
+  step: el => { const k=sheet.k, i=S.prog[k]||0, d=+el.dataset.d;
+    if(d>0){ const miss=((MEASURE[k]||{})[i]||[]).find(f=>(S.meas[k]||{})[f.id]==null); if(miss) return toast('רשמו קודם: '+miss.label); }
+    S.prog[k]=Math.max(0, i+d); save(); drawSheet(); },
+  expDone: () => { const k=sheet.k, t=((S.answers[k]||{}).text||'').trim();
+    for(const [i,F] of Object.entries(MEASURE[k]||{})) if(F.some(f=>(S.meas[k]||{})[f.id]==null)){ S.prog[k]=+i; drawSheet(); return toast('חסרה מדידה בשלב הזה'); }
+    if(t.length<MIN_TEXT) return toast('הסבירו במשפט אחד לפחות מה גיליתם');
+    S.exp[k]=true; save(); const back=sheet.from; draw(); back?openSheet('item',back):closeSheet(); },
+  call: el => { const k=el.dataset.k, p=picked(k); if(p==null) return toast('בחרו קודם דגם'); const it=itemOf(k,p), why=G.blocked(S,k,p);
+    if(why) return drawSheet(true);
+    if(it.exp && !S.exp[it.exp]) return toast('קודם מסיימים את הניסוי');
+    if(!it.exp && (S.reasons[k]||'').trim().length<MIN_TEXT) return toast('כתבו קודם במשפט אחד למה בחרתם');
+    ask('buy', k); },
+  return: el => ask('return', el.dataset.k),
+  wait: () => { closeSheet(); showWait(); },
+  cancel: () => { S.req=null; save(); closeOver(); draw(); },
+  overClose: () => { closeOver(); if(sheet) drawSheet(true); }, overOpen: el => { closeOver(); openSheet('item', el.dataset.k); },
+  start: () => { S.seen=true; save(); closeOver(); draw(); },
+  codeOk: () => codeCb && codeCb($('#mcode').value.trim()), codeNo: () => { codeCb=null; closeOver(); if(S && S.req && backup) showWait(); backup=false; },
+  who: () => showCode('החלפת קבוצה – קוד מדריך', v=>guideCode(v)||v===CONFIG.TEACHER_PIN, () => { closeOver(); leave(); }),
+  fbOpen: () => { fbOpen=true; drawEnd(); $('#app').scrollTop=0; },
+  fbSend: () => { const d=S.fbDraft||{}, miss=FEEDBACK.find(q=>q.req && !String(d[q.id]||'').trim());
+    if(miss){ $('#fberr').textContent='חסרה תשובה: '+miss.q; return; }
+    S.feedback=Object.assign({at:Date.now()}, d); S.fbDraft=null; save(); drawEnd(); $('#app').scrollTop=0; },
+  join: async el => { const c=$('#classcode').value.trim();
+    if(!/^\d{3,6}$/.test(c)){ $('#joinerr').textContent='הקלידו קודם את קוד הכיתה שקיבלתם מהמדריך'; return; }
+    session={c, g:+el.dataset.g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(); }
 };
+document.addEventListener('click', e => { const el=e.target.closest('[data-a]'); if(el && ACTIONS[el.dataset.a]) ACTIONS[el.dataset.a](el); });
+document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='mcode') ACTIONS.codeOk(); });
+/* typed text goes to S at once and is sent when the field loses focus */
+document.addEventListener('input', e => { const {f,k,id}=e.target.dataset, v=e.target.value; if(!f || !S) return;
+  if(f==='reason') S.reasons[k]=v;
+  if(f==='answer') S.answers[k]={text:v, at:Date.now()};
+  if(f==='meas'){ const n=parseFloat(v.replace(',','.')), m=S.meas[sheet.k]=S.meas[sheet.k]||{}; if(v.trim()==='' || !isFinite(n)) delete m[id]; else m[id]=n; }
+  if(f==='fb'){ S.fbDraft=S.fbDraft||{}; const q=FEEDBACK.find(x=>x.id===k); S.fbDraft[k]=q.type==='radio'?q.o[+v]:v; } });
+document.addEventListener('change', e => { if(e.target.dataset.f && S) save(); });
 
-function refund(kind, k){
-  const label = kind==='station' ? STATIONS[k].full : CONSUMERS[k].options[consOf()[k]].label;
-  const price = kind==='station' ? STATIONS[k].price : CONSUMERS[k].options[consOf()[k]].price;
-  codeModal(`החזירו את ${label} למורה,<br>קבלו ${price} ש"ח וקוד החזרה`, v => v===CODES.refund, () => {
-    if(kind==='station') S.stations = stationsOf().filter(x=>x!==k); else delete consOf()[k];
-    addLedger(price, 'החזרה: '+label); save(); go('calc', {}, cur.name!=='calc');
-  });
+/* ---------- backup: the guide holds the waiting screen and types the class's guide code ---------- */
+let hold=null, backup=false;
+const stopHold = () => clearTimeout(hold);
+document.addEventListener('pointerdown', e => { if(!e.target.closest('#over.waiting') || e.target.closest('button')) return;
+  hold=setTimeout(() => { backup=true; showCode('קוד מדריך', guideCode, () => { backup=false; if(S.req) over(GuideCard.html(session.g, S), 'guide'); else closeOver(); }); }, 800); });
+['pointerup','pointercancel','pointerleave'].forEach(t => document.addEventListener(t, stopHold));
+document.addEventListener('contextmenu', e => { if(!e.target.matches('input,textarea')) e.preventDefault(); });
+GuideCard.bind((id, ok, note) => { closeOver(); decide({id, ok, note}); });
+
+/* ---------- entering a group, and everything the guide sends ---------- */
+Sync.onStatus(s => document.querySelectorAll('.dot-sync').forEach(d => d.className='dot-sync '+s));
+function leave(){ if(unwatch) unwatch(); unwatch=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); draw(); }
+async function enter(){
+  const l = await Sync.load(session.c, session.g); guide = l.guide||{};
+  S = Object.assign(fresh(), l.state||{}); fbOpen=false; save(); draw();
+  if(!S.seen && !phaseEnd()) showBuild();
+  if(unwatch) unwatch();
+  unwatch = Sync.watchGuide(session.c, onGuide);
 }
-
-/* ---------- events ---------- */
-document.addEventListener('click', e => {
-  const el = e.target.closest('[data-a]'); if(!el) return;
-  let a = el.dataset.a;
-  if(a.startsWith('go:')){ go(a.slice(3)); return; }
-  ACTIONS[a] && ACTIONS[a](el);
-});
-document.addEventListener('keydown', e => { if(e.key==='Enter' && $('#modal').classList.contains('show') && e.target.id==='mcode') modalCb && modalCb(); });
-
-/* ---------- teacher reset check ---------- */
-async function checkReset(){
-  if(!Sync.online || !session || !S) return;
-  try{
-    const r = await fetch(`${CONFIG.FIREBASE_DB_URL.replace(/\/+$/,'')}/classes/${session.c}/reset.json`);
-    const reset = (await r.json()) || {};
-    const at = Math.max(reset.all||0, reset['g'+session.g]||0);
-    if(at > (S.created||0)){ S = fresh(); save(); stack=[]; go('dash',{},false); }
-  }catch(e){}
+function onGuide(v){
+  const was = phaseEnd(); guide = v||{};
+  const at = Sync.resetAt(guide, session.g);
+  if(at > (S.resetSeen||0)){ S=fresh(); fbOpen=false; closeOver(); closeSheet(); save(); draw(); showBuild(); return; }
+  decide((guide.decisions||{})['g'+session.g]);
+  if(phaseEnd()!==was){ closeOver(); draw(); }
 }
-setInterval(checkReset, 20000);
-
-/* ---------- boot ---------- */
 (async () => {
   try{ session = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}
-  const urlClass = new URLSearchParams(location.search).get('class');
-  if(session && (!urlClass || urlClass===session.c)){
-    S = Object.assign(fresh(), (await Sync.load(session.c, session.g)) || {});
-    cur = {name:'dash', p:{}};
-  } else { session = null; cur = {name:'intro', p:{}}; }
-  render();
+  const c = new URLSearchParams(location.search).get('class');
+  if(session && (!c || c===session.c)) await enter(); else { session=null; draw(); }
 })();
