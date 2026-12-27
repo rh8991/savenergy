@@ -5,7 +5,7 @@ window.CONFIG = {
   /* כתובת מסד הנתונים של Firebase Realtime Database (ראו README).
      כשהשדה ריק המשחק עובד במצב "מקומי": הסנכרון לדף המורה עובד רק
      בין לשוניות באותו מכשיר – מתאים לבדיקה בלבד. */
-  FIREBASE_DB_URL: '',
+  FIREBASE_DB_URL: 'https://savenergy-68821-default-rtdb.europe-west1.firebasedatabase.app',
 
   TEACHER_PIN: '1234',     // כניסה לדף המורה
   BUDGET: 4200,            // שטרות לכל קבוצה: 35×100 + 14×50

@@ -11,6 +11,8 @@
 
 ## הגדרה חד-פעמית של Firebase (כ-5 דקות)
 
+> **כבר הוגדר:** האתר מחובר לפרויקט Firebase `savenergy-68821`. ההוראות כאן למקרה שרוצים לעבור לפרויקט אחר.
+
 הסנכרון בין הטאבלטים לדף המורה עובר דרך Firebase Realtime Database (חינמי).
 
 1. נכנסים ל-<https://console.firebase.google.com> ← **Create a project** (אפשר לבטל את Google Analytics).
