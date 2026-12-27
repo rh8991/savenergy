@@ -54,9 +54,9 @@ function draw(pop){
   const sup=G.supply(S), dem=G.demand(S), dmg=G.damage(S), on=G.powered(S), max=Math.max(20, sup, dem);
   const spot = (k, cls) => { const own=G.owns(S,k), it=itemOf(k, own&&!isStation(k)?S.cons[k]:0), req=S.req&&S.req.item===k;
     const name = isStation(k) ? STATIONS[k].name : CONSUMERS[k].name;
-    const state = req ? '⏳ מחכים למדריך' : S.note&&S.note.item===k ? '✏️ לתיקון' : own ? `${it.amps}A${it.rate?' · '+it.rate:''}` : it.exp&&S.exp[it.exp] ? '✓ אפשר לקנות' : it.exp&&S.prog[it.exp]!=null ? '🔬 באמצע ניסוי' : isStation(k) ? nis(it.price) : 'פנוי';
+    const state = req ? '⏳ מחכים למדריך' : S.note&&S.note.item===k ? '✏️ לתיקון' : own ? `${it.amps}A${it.rate?' · '+it.rate:''}` : it.exp&&S.exp[it.exp] ? '✓ אפשר לקנות' : it.exp&&S.prog[it.exp]!=null ? '🔬 באמצע ניסוי' : isStation(k) ? nis(it.price) : !S.stations.length ? 'קודם צריך זרם' : 'פנוי';
     return `<button class="spot ${cls} s-${k} ${own?'own':'empty'} ${req?'req':''} ${S.note&&S.note.item===k?'fix':''} ${pop===k?'pop':''}" data-a="open" data-k="${k}"><img src="${it.img}" alt=""><b>${name}</b><small>${state}</small></button>`; };
-  $('#app').className = `game p${Math.min(5,dmg)} ${on?'lit':''} ${dem>sup?'short':''}`;
+  $('#app').className = `game p${Math.min(5,dmg)} ${on?'lit':''} ${dem>sup?'short':''} ${S.stations.length?'':'nopower'}`;
   $('#app').innerHTML = `
     <header class="hud">
       <button class="who" data-a="who"><span class="dot-sync ${Sync.status}"></span>קבוצה ${session.g}</button>
@@ -79,9 +79,9 @@ function hint(){
   if(S.won && G.done(S)) return '🎉 הבית עובד! אפשר לנסות לשפר אותו, או לחכות לסיום עם המדריך.';
   if(S.req) return 'בזמן שמחכים אפשר להתחיל לחקור פריט אחר.';
   if(S.note) return `המדריך ביקש תיקון ב<b>${isStation(S.note.item)?STATIONS[S.note.item].full:CONSUMERS[S.note.item].name}</b>: ${esc(S.note.text)}`;
+  if(!S.stations.length && !mid) return '⚡ <b>מתחילים ממקור אנרגיה:</b> לחצו על פחם, גז, רוח או שמש. אחר כך קונים מכשירים לבית.';
   if(mid) return `יש לכם ניסוי פתוח: <b>${EXPERIMENTS[mid].title}</b>. בואו נסיים אותו.`;
-  if(!G.count(S) && !S.stations.length) return 'לחצו על חדר כדי לבחור מכשיר, או על מגרש כדי להקים תחנת כוח.';
-  if(short>0) return `חסרים <b>${short} אמפר</b>. הוסיפו תחנת כוח או החליפו למכשיר חסכוני.`;
+    if(short>0) return `חסרים <b>${short} אמפר</b>. הוסיפו מקור אנרגיה או החזירו מכשיר.`;
   return left ? `נשארו עוד <b>${left}</b> מכשירים להכניס לבית.` : 'כל המכשירים בבית. בדקו את הזרם והזיהום.';
 }
 
@@ -96,8 +96,15 @@ function drawSheet(keep){
   $('#sheet .body').scrollTop = y;
 }
 const effect = (k,i) => { const p=G.preview(S,k,i), row=(l,a,b,bad)=>`<div class="${bad?'bad':''}"><span>${l}</span><span><bdi>${a}</bdi> ⬅ <b><bdi>${b}</bdi></b></span></div>`;
-  return `<div class="effect"><h4>מה יקרה אם נקנה</h4>${isStation(k)?row('זרם זמין',G.supply(S)+'A',p.supply+'A'):row('זרם בשימוש',G.demand(S)+'A',p.demand+'A',p.supply>0&&p.demand>p.supply)}
+  return `<div class="effect"><h4>מה יקרה אם נקנה</h4>${isStation(k)?row('זרם זמין',G.supply(S)+'A',p.supply+'A'):row('זרם בשימוש',G.demand(S)+'A',p.demand+'A',p.demand>p.supply)}
     ${isStation(k)?row('זיהום',G.damage(S),p.damage,p.damage>=CONFIG.MAX_DAMAGE):''}${row('כסף',nis(G.cash(S)),nis(p.cash),p.cash<0)}</div>`; };
+
+/* why an appliance cannot be bought yet, and how to fix it */
+const powerWarn = (k,i) => { if(!S.stations.length) return `<div class="warnbox"><b>⚡ קודם מקור אנרגיה</b><p>אין עדיין זרם בבית. קנו תחנת כוח, ואז תוכלו לקנות מכשירים.</p><button class="btn" data-a="close">לבחור תחנת כוח</button></div>`;
+  if(i==null || G.blocked(S,k,i)!=='power') return '';
+  const p=G.preview(S,k,i), free=G.supply(S)-G.demand(S), room=Object.keys(STATIONS).some(x=>!G.blocked(S,x,0)), alt=CONSUMERS[k].options.some((o,n)=>n!==i && !G.blocked(S,k,n));
+  return `<div class="warnbox"><b>⚡ אין מספיק זרם</b><p>${free>0?`נשארו ${free} אמפר`:'לא נשאר זרם פנוי'}, והדגם הזה צריך ${itemOf(k,i).amps}. חסרים <b class="inl">${p.demand-p.supply} אמפר</b>.</p>
+    <p>איך מתקנים? ${[alt&&'בוחרים דגם שצורך פחות', room?'מוסיפים מקור אנרגיה':'מחליפים את תחנות הכוח בשילוב אחר', G.count(S)&&'מחזירים מכשיר'].filter(Boolean).join(', או ')}.</p><button class="btn" data-a="close">לתחנות הכוח</button></div>`; };
 
 const SHEETS = {
   item: k => {
@@ -115,7 +122,8 @@ const SHEETS = {
     const E = it.exp && EXPERIMENTS[it.exp], doneE = E && S.exp[it.exp];
     const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'קודם צופים בניסוי של המדריך':'קודם עושים ניסוי'}</b><span>${E.title} · ${E.steps.length+1} שלבים</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
       : `<label class="step"><b>למה בחרתם ${st?'בתחנה הזאת':'בזה'}?</b><textarea data-f="reason" data-k="${k}" rows="3" maxlength="400" placeholder="כתבו משפט אחד. המדריך יקרא אותו.">${esc(S.reasons[k]||'')}</textarea></label>`;
-    return [title, note+opts+learn+(pick==null?'':effect(k,pick)), why==='cash' ? '<p class="bad">אין מספיק כסף לקנייה הזאת.</p>' : `<button class="btn ${it.exp&&!S.exp[it.exp]?'ghost':'green'}" data-a="call" data-k="${k}">🙋 קראו למדריך${pick==null?'':' · '+nis(it.price)}</button>`];
+    const stop = st ? '' : powerWarn(k,pick);
+    return [title, note+(S.stations.length?'':stop)+opts+(S.stations.length?stop:'')+learn+(pick==null?'':effect(k,pick)), stop ? '' : why==='cash' ? '<p class="bad">אין מספיק כסף לקנייה הזאת.</p>' : `<button class="btn ${it.exp&&!S.exp[it.exp]?'ghost':'green'}" data-a="call" data-k="${k}">🙋 קראו למדריך${pick==null?'':' · '+nis(it.price)}</button>`];
   },
   exp: k => {
     const E=EXPERIMENTS[k], n=E.steps.length, i=Math.min(S.prog[k]||0, n), m=S.meas[k]||{};
@@ -162,7 +170,7 @@ function drawIntro(){
     <div class="groups">${Array.from({length:Math.min(16,CONFIG.GROUPS)},(_,i)=>`<button data-a="join" data-g="${i+1}"><img src="${IMG(16+i)}" alt="קבוצה ${i+1}"></button>`).join('')}</div><p id="joinerr" class="bad"></p>
     <small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`;
 }
-function showBuild(){ over(`<h2>בונים בית שעובד</h2><div class="two"><img src="${IMG(63)}" alt="הקמת הבית"><ol><li>הקימו את הבית מהערכה, כמו בסרטון.</li><li>הכניסו 5 מכשירים ותחנות כוח שיפעילו את כולם יחד.</li><li>יש לכם <b>${nis(CONFIG.BUDGET)}</b>. קונים רק דרך המדריך, אחרי שחקרתם.</li><li>שמרו על זיהום נמוך מ-${CONFIG.MAX_DAMAGE} ועל כמה שיותר כסף.</li></ol></div><div class="row"><button class="btn green" data-a="start">מתחילים</button></div>`, 'build'); }
+function showIntro(){ over(`<h2>איך משחקים?</h2>${RULES_HTML}<div class="row"><button class="btn green" data-a="start">הבנו, מתחילים ממקור אנרגיה</button></div>`, 'howto'); }
 let fbOpen = false;
 function drawEnd(){
   closeSheet(); $('#app').className='plain'; const f=S.feedback, d=S.fbDraft||{};
@@ -208,7 +216,7 @@ const ACTIONS = {
     S.feedback=Object.assign({at:Date.now()}, d); S.fbDraft=null; save(); drawEnd(); $('#app').scrollTop=0; },
   join: async el => { const c=$('#classcode').value.trim();
     if(!/^\d{3,6}$/.test(c)){ $('#joinerr').textContent='הקלידו קודם את קוד הכיתה שקיבלתם מהמדריך'; return; }
-    session={c, g:+el.dataset.g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(); }
+    session={c, g:+el.dataset.g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true); }
 };
 document.addEventListener('click', e => { const el=e.target.closest('[data-a]'); if(el && ACTIONS[el.dataset.a]) ACTIONS[el.dataset.a](el); });
 document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='mcode') ACTIONS.codeOk(); });
@@ -232,17 +240,17 @@ GuideCard.bind((id, ok, note) => { closeOver(); decide({id, ok, note}); });
 /* ---------- entering a group, and everything the guide sends ---------- */
 Sync.onStatus(s => document.querySelectorAll('.dot-sync').forEach(d => d.className='dot-sync '+s));
 function leave(){ if(unwatch) unwatch(); unwatch=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); draw(); }
-async function enter(){
+async function enter(joined){
   const l = await Sync.load(session.c, session.g); guide = l.guide||{};
   S = Object.assign(fresh(), l.state||{}); fbOpen=false; save(); draw();
-  if(!S.seen && !phaseEnd()) showBuild();
+  if((joined || !S.seen) && !phaseEnd()) showIntro();
   if(unwatch) unwatch();
   unwatch = Sync.watchGuide(session.c, onGuide);
 }
 function onGuide(v){
   const was = phaseEnd(); guide = v||{};
   const at = Sync.resetAt(guide, session.g);
-  if(at > (S.resetSeen||0)){ S=fresh(); fbOpen=false; closeOver(); closeSheet(); save(); draw(); showBuild(); return; }
+  if(at > (S.resetSeen||0)){ S=fresh(); fbOpen=false; closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
   decide((guide.decisions||{})['g'+session.g]);
   if(phaseEnd()!==was){ closeOver(); draw(); }
 }
