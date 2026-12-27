@@ -73,7 +73,7 @@ h2{font-size:1.45em;line-height:1.2} h3{font-size:1.15em} h4{font-size:1em}
 .plot b{margin-top:-.7em;position:relative}
 .plot.own img{outline:5px solid #ffd54a}
 .spot.req{outline:4px dashed #1b66c9;outline-offset:-4px}.spot.fix{outline:4px solid var(--red);outline-offset:-4px}
-.nopower .plot img{filter:none;opacity:1;animation:call 1.6s ease-in-out infinite}
+.nopower .plot:not(.locked) img{filter:none;opacity:1;animation:call 1.6s ease-in-out infinite}
 @keyframes call{50%{box-shadow:0 0 0 10px rgba(255,216,74,.75)}}
 .spot:active img{transform:scale(.96)}
 .pop img{animation:pop .7s cubic-bezier(.2,1.2,.4,1)}
@@ -206,3 +206,5 @@ h2{font-size:1.45em;line-height:1.2} h3{font-size:1.15em} h4{font-size:1em}
 .sep{color:#fff;text-shadow:0 1px 3px #0e2a3f;margin-top:1em}
 .code{font-size:2.2em;font-weight:800;letter-spacing:.15em;margin:0}
 #setcode{width:8em}
+.warnbox.lock{border-color:var(--edge)}.warnbox.lock b{color:var(--ink)}
+.demo{display:flex;gap:14px;align-items:flex-start}.demo img{width:64px;flex:none}.demo summary{min-height:44px;display:flex;align-items:center;text-decoration:underline;font-weight:600}

@@ -58,9 +58,14 @@ function render(){
 }
 
 const link = () => `${location.href.replace(/teacher\.html.*$/,'')}index.html?class=${T.code}`;
+/* demos the guide performs: the item stays locked on every tablet until the guide opens it */
+const DEMOS = Object.keys(EXPERIMENTS).filter(e => EXPERIMENTS[e].teacherDemo);
+const isOpen = e => !!(control().demo||{})[e];
+const demoCard = e => { const E=EXPERIMENTS[e], st=STATIONS[STATION_ORDER.find(k=>STATIONS[k].exp===e)], on=isOpen(e); return `<div class="card panel demo" data-req="demo-${e}"><img src="${st.img}" alt=""><div><h3>${E.title}</h3><p>${on?'פתוח לקנייה לכל הקבוצות.':`${st.full} נעולה לכל הקבוצות. עשו את הניסוי מול התלמידים, ואז פתחו אותה לקנייה.`}</p>
+  <button class="btn ${on?'ghost':'green'}" data-act="demo" data-e="${e}">${on?'לנעול שוב':'עשיתי את הניסוי, לפתוח לקנייה'}</button>${E.teacherNote&&!on?`<details><summary>דגשים לניסוי</summary><p>${E.teacherNote}</p></details>`:''}</div></div>`; };
 const VIEWS = {
-  queue: () => { const Q=queue(); if(Q.length) return `<div class="queue">${Q.map(({g,s})=>GuideCard.html(g,s,sending.has(s.req.id))).join('')}</div>`;
-    return `<div class="card empty"><h2>${list().length?'אין בקשות כרגע':'עוד אין קבוצות מחוברות'}</h2><p>${list().length?'כשקבוצה תקרא לכם, הבקשה תופיע כאן עם צליל.':`פתחו בטאבלטים את הקישור, או הקלידו בהם את קוד הכיתה <b>${T.code}</b>:`}</p>${list().length?'':`<p><a href="${esc(link())}" target="_blank" rel="noopener">${esc(link())}</a></p>`}</div>`; },
+  queue: () => { const Q=queue(), shut=list().length?DEMOS.filter(e=>!isOpen(e)).map(demoCard).join(''):''; if(Q.length) return `${shut}<div class="queue">${Q.map(({g,s})=>GuideCard.html(g,s,sending.has(s.req.id))).join('')}</div>`;
+    return `${shut}<div class="card empty"><h2>${list().length?'אין בקשות כרגע':'עוד אין קבוצות מחוברות'}</h2><p>${list().length?'כשקבוצה תקרא לכם, הבקשה תופיע כאן עם צליל.':`פתחו בטאבלטים את הקישור, או הקלידו בהם את קוד הכיתה <b>${T.code}</b>:`}</p>${list().length?'':`<p><a href="${esc(link())}" target="_blank" rel="noopener">${esc(link())}</a></p>`}</div>`; },
   groups: () => { const L=list(), R=[...L].sort((a,b)=>(G.done(b.s)-G.done(a.s))||(G.count(b.s)-G.count(a.s))||(G.cash(b.s)-G.cash(a.s))||(G.damage(a.s)-G.damage(b.s)));
     if(!L.length) return VIEWS.queue();
     return `<div class="grid">${R.map(({g,s},i)=>{ const sup=G.supply(s), dem=G.demand(s), done=G.done(s), mid=Object.keys(s.prog||{}).find(e=>!(s.exp||{})[e]);
@@ -77,6 +82,7 @@ const VIEWS = {
     return `<div class="card panel"><h3>סיום פעילות ומשוב</h3><p>${end?'כל הטאבלטים מציגים סיכום ומשוב. אפשר לחזור למשחק בלי לאבד נתונים.':'הכפתור מעביר את כל הטאבלטים לסיכום ואז למשוב. עד אז הקבוצות לא רואות את המשוב.'}</p>
         <button class="btn ${end?'ghost':'green'}" data-act="phase">${end?'לחזור למשחק':'סיום פעילות'}</button>
         ${!end&&L.length?`<h4>לקבוצה שסיימה מוקדם</h4><div class="row">${L.map(({g,s})=>`<button class="btn ghost ${op['g'+g]?'sel':''}" data-act="open" data-g="${g}">${op['g'+g]?'✓ ':''}קבוצה ${g}${s.feedback?' (מילאו)':''}</button>`).join('')}</div>`:''}</div>
+      ${DEMOS.map(demoCard).join('')}
       <div class="card panel"><h3>קוד מדריך לגיבוי</h3><p class="code">${esc(control().guideCode||'----')}</p><p>אם אין לכם מכשיר או רשת: בטאבלט של הקבוצה לחצו לחיצה ארוכה על מסך ההמתנה והקלידו את הקוד. אם הילדים ראו אותו, החליפו.</p><button class="btn ghost" data-act="gcode">להחליף קוד</button></div>
       <div class="card panel"><h3>כיתה ${T.code}</h3><p>קישור לטאבלטים: <a href="${esc(link())}" target="_blank" rel="noopener">${esc(link())}</a></p><button class="btn" data-act="newclass">כיתה חדשה</button>
         <div class="row"><input id="setcode" inputmode="numeric" maxlength="6" placeholder="קוד קיים" aria-label="קוד כיתה קיים"><button class="btn ghost" data-act="setclass">מעבר לכיתה</button></div></div>
@@ -91,6 +97,7 @@ GuideCard.bind(async (id, ok, note) => {
 const DO = {
   phase: () => { const end=control().phase==='feedback'; if(end || confirm('לסיים את הפעילות? כל הטאבלטים יעברו לסיכום ולמשוב.')) act(() => Sync.control(T.code,'phase',end?'play':'feedback')); },
   open: g => act(() => Sync.control(T.code, `open/g${g}`, (control().open||{})['g'+g] ? null : true)),
+  demo: (g,e) => act(() => Sync.control(T.code, `demo/${e}`, isOpen(e) ? null : true)),
   gcode: () => act(() => Sync.control(T.code,'guideCode',newCode())),
   newclass: () => { if(confirm('ליצור כיתה חדשה? הכיתה הנוכחית תישמר ואפשר לחזור אליה עם הקוד שלה.')){ T.code=newCode(); saveT(); tab='queue'; start(); } },
   setclass: () => { const v=$('#setcode').value.trim(); if(/^\d{3,6}$/.test(v)){ T.code=v; saveT(); tab='queue'; start(); } },
@@ -99,7 +106,7 @@ const DO = {
 };
 document.addEventListener('click', e => {
   const t=e.target.closest('[data-tab]'); if(t){ tab=t.dataset.tab; render(); scrollTo(0,0); return; }
-  const a=e.target.closest('[data-act]'); if(a) DO[a.dataset.act](a.dataset.g);
+  const a=e.target.closest('[data-act]'); if(a) DO[a.dataset.act](a.dataset.g, a.dataset.e);
 });
 setInterval(() => { if(tab==='groups') render(); }, 30000);   // refreshes "x minutes ago"
 if(sessionStorage.getItem('sv-t-ok')) start(); else login();

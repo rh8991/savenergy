@@ -15,6 +15,8 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const fresh = () => ({stations:[], cons:{}, ledger:[], exp:{}, prog:{}, meas:{}, answers:{}, reasons:{}, pick:{}, note:null, req:null, feedback:null, seen:false, won:false, created:Date.now(), resetSeen:Sync.resetAt(guide, session.g)});
 const save = () => { S.done = G.done(S); Sync.save(session.c, session.g, S); };
 const phaseEnd = () => { const c = guide.control||{}; return c.phase==='feedback' || !!(c.open||{})['g'+session.g]; };
+/* an item whose experiment is the guide's demo stays locked until the guide opens it (or the guide code is typed here) */
+const locked = k => { const e=itemOf(k,0).exp; return !!(e && EXPERIMENTS[e].teacherDemo && !(S.demo||{})[e] && !((guide.control||{}).demo||{})[e] && !G.owns(S,k)); };
 const MIN_TEXT = 10;
 
 /* chosen model, or null while the group has not chosen (a single model needs no choice) */
@@ -54,8 +56,8 @@ function draw(pop){
   const sup=G.supply(S), dem=G.demand(S), dmg=G.damage(S), on=G.powered(S), max=Math.max(20, sup, dem);
   const spot = (k, cls) => { const own=G.owns(S,k), it=itemOf(k, own&&!isStation(k)?S.cons[k]:0), req=S.req&&S.req.item===k;
     const name = isStation(k) ? STATIONS[k].name : CONSUMERS[k].name;
-    const state = req ? '⏳ מחכים למדריך' : S.note&&S.note.item===k ? '✏️ לתיקון' : own ? `${it.amps}A${it.rate?' · '+it.rate:''}` : it.exp&&S.exp[it.exp] ? '✓ אפשר לקנות' : it.exp&&S.prog[it.exp]!=null ? '🔬 באמצע ניסוי' : isStation(k) ? nis(it.price) : !S.stations.length ? 'קודם צריך זרם' : 'פנוי';
-    return `<button class="spot ${cls} s-${k} ${own?'own':'empty'} ${req?'req':''} ${S.note&&S.note.item===k?'fix':''} ${pop===k?'pop':''}" data-a="open" data-k="${k}"><img src="${it.img}" alt=""><b>${name}</b><small>${state}</small></button>`; };
+    const state = req ? '⏳ מחכים למדריך' : S.note&&S.note.item===k ? '✏️ לתיקון' : own ? `${it.amps}A${it.rate?' · '+it.rate:''}` : locked(k) ? '🔒 אחרי ניסוי המדריך' : it.exp&&S.exp[it.exp] ? '✓ אפשר לקנות' : it.exp&&S.prog[it.exp]!=null ? '🔬 באמצע ניסוי' : isStation(k) ? nis(it.price) : !S.stations.length ? 'קודם צריך זרם' : 'פנוי';
+    return `<button class="spot ${cls} s-${k} ${own?'own':'empty'} ${req?'req':''} ${S.note&&S.note.item===k?'fix':''} ${pop===k?'pop':''} ${locked(k)?'locked':''}" data-a="open" data-k="${k}"><img src="${it.img}" alt=""><b>${name}</b><small>${state}</small></button>`; };
   $('#app').className = `game p${Math.min(5,dmg)} ${on?'lit':''} ${dem>sup?'short':''} ${S.stations.length?'':'nopower'}`;
   $('#app').innerHTML = `
     <header class="hud">
@@ -112,6 +114,8 @@ const SHEETS = {
     if(busy) return [title, `<img class="big" src="${it.img}" alt=""><p>קראתם למדריך. הבקשה מחכה לאישור.</p>`, `<button class="btn" data-a="wait">למסך ההמתנה</button>`];
     if(own) return [title, `<img class="big" src="${it.img}" alt=""><p><b>${it.name}</b> כבר אצלכם. ${it.amps} אמפר${st?`, זיהום ${it.damage}`:''}.</p><p>התחרטתם? המדריך ייקח את הפריט ויחזיר לכם ${nis(it.price)}.</p>`,
       `<button class="btn ghost" data-a="return" data-k="${k}">להחזיר למדריך</button>`];
+    if(locked(k)) return [title, `<div class="one"><img src="${it.img}" alt=""><ul><li>מספקת <b>${it.amps} אמפר</b></li><li>מחיר <b>${nis(it.price)}</b></li><li>זיהום ${dots(it.damage)}</li></ul></div>
+      <div class="warnbox lock"><b>🔒 עדיין אי אפשר לקנות</b><p>קודם צופים בניסוי של המדריך. אחרי הניסוי המדריך יפתח לכם את האפשרות לקנות.</p><p>בינתיים אפשר לחקור מקור אנרגיה אחר.</p></div>`, `<button class="btn ghost" data-a="unlock" data-k="${k}">למדריך: פתיחה עם קוד</button>`];
     const why = pick==null ? null : G.blocked(S,k,pick);
     const note = S.note&&S.note.item===k ? `<div class="fixnote"><b>המדריך ביקש:</b> ${esc(S.note.text)}</div>` : '';
     if(why==='damage') return [title, `<div class="warnbox"><img src="${IMG(15)}" alt=""><b>אזהרת נזק סביבתי חמור!</b><p>${it.name} תעלה את הזיהום ל-${G.preview(S,k,pick).damage}. המקסימום המותר הוא ${CONFIG.MAX_DAMAGE-1}.</p></div>
@@ -120,7 +124,7 @@ const SHEETS = {
     const opts = st ? `<div class="one"><img src="${it.img}" alt=""><ul><li>מספקת <b>${it.amps} אמפר</b></li><li>מחיר <b>${nis(it.price)}</b></li><li>זיהום ${dots(it.damage)}</li></ul></div>`
       : `<div class="opts">${CONSUMERS[k].options.map((o,i)=>`<button class="opt ${i===pick?'sel':''}" data-a="pick" data-k="${k}" data-i="${i}"><img src="${CONSUMERS[k].img}" alt=""><b>${o.label}</b>${o.rate?`<span>דירוג <i class="rate ${o.rate}">${o.rate}</i></span>`:''}<span>${o.amps} אמפר</span>${o.watt?`<span>${o.watt} ואט</span>`:''}<strong>${nis(o.price)}</strong></button>`).join('')}</div>`;
     const E = it.exp && EXPERIMENTS[it.exp], doneE = E && S.exp[it.exp];
-    const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'קודם צופים בניסוי של המדריך':'קודם עושים ניסוי'}</b><span>${E.title} · ${E.steps.length+1} שלבים</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
+    const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'מסכמים את הניסוי של המדריך':'קודם עושים ניסוי'}</b><span>${E.title} · ${E.steps.length+1} שלבים</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
       : `<label class="step"><b>למה בחרתם ${st?'בתחנה הזאת':'בזה'}?</b><textarea data-f="reason" data-k="${k}" rows="3" maxlength="400" placeholder="כתבו משפט אחד. המדריך יקרא אותו.">${esc(S.reasons[k]||'')}</textarea></label>`;
     const stop = st ? '' : powerWarn(k,pick);
     return [title, note+(S.stations.length?'':stop)+opts+(S.stations.length?stop:'')+learn+(pick==null?'':effect(k,pick)), stop ? '' : why==='cash' ? '<p class="bad">אין מספיק כסף לקנייה הזאת.</p>' : `<button class="btn ${it.exp&&!S.exp[it.exp]?'ghost':'green'}" data-a="call" data-k="${k}">🙋 קראו למדריך${pick==null?'':' · '+nis(it.price)}</button>`];
@@ -189,6 +193,7 @@ const ACTIONS = {
   close: () => { save(); closeSheet(); draw(); },
   calc: () => openSheet('calc'), rules: () => openSheet('rules'),
   pick: el => { S.pick[el.dataset.k]=+el.dataset.i; save(); drawSheet(true); },
+  unlock: el => { const k=el.dataset.k; showCode('קוד מדריך', guideCode, () => { (S.demo=S.demo||{})[itemOf(k,0).exp]=true; save(); closeOver(); draw(); drawSheet(); }); },
   exp: el => { const k=el.dataset.k; if(S.prog[k]==null || S.exp[k]) S.prog[k]=S.exp[k]?EXPERIMENTS[k].steps.length:0; save(); sheet={name:'exp', k, from:sheet&&sheet.k}; drawSheet(); },
   meas: el => { const k=sheet.k; (S.meas[k]=S.meas[k]||{})[el.dataset.id]=el.dataset.v; save(); drawSheet(true); },
   step: el => { const k=sheet.k, i=S.prog[k]||0, d=+el.dataset.d;
@@ -199,6 +204,7 @@ const ACTIONS = {
     if(t.length<MIN_TEXT) return toast('הסבירו במשפט אחד לפחות מה גיליתם');
     S.exp[k]=true; save(); const back=sheet.from; draw(); back?openSheet('item',back):closeSheet(); },
   call: el => { const k=el.dataset.k, p=picked(k); if(p==null) return toast('בחרו קודם דגם'); const it=itemOf(k,p), why=G.blocked(S,k,p);
+    if(locked(k)) return drawSheet(true);
     if(why) return drawSheet(true);
     if(it.exp && !S.exp[it.exp]) return toast('קודם מסיימים את הניסוי');
     if(!it.exp && (S.reasons[k]||'').trim().length<MIN_TEXT) return toast('כתבו קודם במשפט אחד למה בחרתם');
@@ -248,11 +254,14 @@ async function enter(joined){
   unwatch = Sync.watchGuide(session.c, onGuide);
 }
 function onGuide(v){
-  const was = phaseEnd(); guide = v||{};
+  const was = phaseEnd(), shut = STATION_ORDER.filter(locked); guide = v||{};
   const at = Sync.resetAt(guide, session.g);
   if(at > (S.resetSeen||0)){ S=fresh(); fbOpen=false; closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
   decide((guide.decisions||{})['g'+session.g]);
   if(phaseEnd()!==was){ closeOver(); draw(); }
+  const changed = STATION_ORDER.filter(k => locked(k)!==shut.includes(k));
+  if(changed.length && !phaseEnd()){ draw(); if(sheet && sheet.name==='item' && changed.includes(sheet.k)) drawSheet(true);
+    const now = changed.filter(k => !locked(k)); if(now.length) toast(`המדריך פתח לקנייה: ${now.map(k=>STATIONS[k].full).join(', ')}. סכמו את הניסוי וקנו.`); }
 }
 (async () => {
   try{ session = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}

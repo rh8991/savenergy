@@ -115,7 +115,7 @@ const Sync = (() => {
     async resetClass(c){
       if(online) await timed(url(`classes/${c}/groups`), {method:'DELETE'});
       for(let i=1;i<=16;i++) writeLS(lsKey(c,i), null);
-      await put(c, 'decisions', null); await put(c, 'control/open', null); await put(c, 'control/phase', 'play');
+      await put(c, 'decisions', null); await put(c, 'control/open', null); await put(c, 'control/phase', 'play'); await put(c, 'control/demo', null);
       await put(c, 'reset/all', Date.now());
     }
   };
