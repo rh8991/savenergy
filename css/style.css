@@ -207,4 +207,19 @@ h2{font-size:1.45em;line-height:1.2} h3{font-size:1.15em} h4{font-size:1em}
 .code{font-size:2.2em;font-weight:800;letter-spacing:.15em;margin:0}
 #setcode{width:8em}
 .warnbox.lock{border-color:var(--edge)}.warnbox.lock b{color:var(--ink)}
-.demo{display:flex;gap:14px;align-items:flex-start}.demo img{width:64px;flex:none}.demo summary{min-height:44px;display:flex;align-items:center;text-decoration:underline;font-weight:600}
+.demo{display:grid;grid-template-columns:64px 1fr;gap:0 14px}.demo details{grid-column:1/-1}.demo li{margin-bottom:14px}.demo .pics{flex-direction:row;margin-top:6px}.demo .pics img{width:auto;min-width:0;max-width:48%;max-height:180px}.demo summary{min-height:44px;display:flex;align-items:center;text-decoration:underline;font-weight:600}
+
+/* ---------- CO2 mini-game ---------- */
+.co2game{text-align:center}
+.jars{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:680px;margin:0 auto 12px}
+.jar{background:var(--card2);border:3px solid var(--line);border-radius:16px;padding:10px;display:flex;flex-direction:column;align-items:center;color:var(--ink)}
+.jar svg{width:100%;height:min(38vh,340px)}
+.jar .tag{min-height:1.5em;font-weight:800}
+.jar.coal{border-color:#4a4a4a}.jar.gas{border-color:#2f7bbf}
+.jar .steps{fill:#b98d5c}.jar .wax{fill:#fff;stroke:#b9a565}.jar .flame{fill:#ff9d1c;stroke:#e06b00;stroke-width:1.5}
+.jar .ice{fill:#dff3ff;stroke:#5b9fc7;stroke-width:2}.jar .glass{fill:none;stroke:#4c7f99;stroke-width:5;stroke-linecap:round}
+.jar .co2{fill:#7d8f99;opacity:.45;transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(0)}
+.jar.end .co2{transform:none}.jar.end .flame{opacity:0}
+.jar.run .co2{animation:rise-co2 var(--t) linear forwards}.jar.run .flame{animation:out .5s var(--d) forwards}
+@keyframes rise-co2{to{transform:none}}
+@keyframes out{to{opacity:0}}

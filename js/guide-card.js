@@ -15,7 +15,7 @@ const GuideCard = (() => {
       ${text?`<blockquote>${E&&!ret?`<small>${E.question}</small>`:'<small>למה בחרנו בזה</small>'}${esc(text)}</blockquote>`:''}
       <section><h4>מה לשאול</h4><ul>${gd.q.map(q=>`<li>${q}</li>`).join('')}</ul><p class="hint"><b>כיוון לתשובה:</b> ${gd.hint}</p>
         ${E&&E.teacherNote&&!ret?`<details><summary>הערה למדריך על הניסוי</summary><p>${E.teacherNote}</p></details>`:''}</section>
-      <div class="chips">${REJECT_NOTES.slice(reads.length?0:1).map(n=>`<button data-note="${esc(n)}">${n}</button>`).join('')}</div>
+      <div class="chips">${REJECT_NOTES.slice(reads.length && !E.teacherDemo ? 0 : 1).map(n=>`<button data-note="${esc(n)}">${n}</button>`).join('')}</div>
       <input class="gnote" data-id="${esc(r.id)}" maxlength="120" placeholder="הערה לקבוצה (לתיקון)" value="${esc(drafts[r.id]||'')}">
       <footer><button class="btn green" data-dec="1" ${busy?'disabled':''}>${ret?'קיבלתי, החזרתי כסף':'קיבלתי כסף, מאשרים'}</button><button class="btn ghost" data-dec="0" ${busy?'disabled':''}>חזרה לתיקון</button></footer>
     </article>`; };

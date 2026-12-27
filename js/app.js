@@ -124,7 +124,7 @@ const SHEETS = {
     const opts = st ? `<div class="one"><img src="${it.img}" alt=""><ul><li>מספקת <b>${it.amps} אמפר</b></li><li>מחיר <b>${nis(it.price)}</b></li><li>זיהום ${dots(it.damage)}</li></ul></div>`
       : `<div class="opts">${CONSUMERS[k].options.map((o,i)=>`<button class="opt ${i===pick?'sel':''}" data-a="pick" data-k="${k}" data-i="${i}"><img src="${CONSUMERS[k].img}" alt=""><b>${o.label}</b>${o.rate?`<span>דירוג <i class="rate ${o.rate}">${o.rate}</i></span>`:''}<span>${o.amps} אמפר</span>${o.watt?`<span>${o.watt} ואט</span>`:''}<strong>${nis(o.price)}</strong></button>`).join('')}</div>`;
     const E = it.exp && EXPERIMENTS[it.exp], doneE = E && S.exp[it.exp];
-    const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'מסכמים את הניסוי של המדריך':'קודם עושים ניסוי'}</b><span>${E.title} · ${E.steps.length+1} שלבים</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
+    const learn = E ? `<div class="step ${doneE?'ok':''}"><b>${doneE?'✓ עשינו את הניסוי':E.teacherDemo?'מה קרה בניסוי של המדריך?':'קודם עושים ניסוי'}</b><span>${E.teacherDemo?'הסבר קצר, משחקון ושאלה אחת':`${E.title} · ${E.steps.length+1} שלבים`}</span><button class="btn ${doneE?'ghost':''}" data-a="exp" data-k="${it.exp}">${doneE?'לצפות ולתקן':S.prog[it.exp]!=null?'להמשיך':'להתחיל'}</button></div>`
       : `<label class="step"><b>למה בחרתם ${st?'בתחנה הזאת':'בזה'}?</b><textarea data-f="reason" data-k="${k}" rows="3" maxlength="400" placeholder="כתבו משפט אחד. המדריך יקרא אותו.">${esc(S.reasons[k]||'')}</textarea></label>`;
     const stop = st ? '' : powerWarn(k,pick);
     return [title, note+(S.stations.length?'':stop)+opts+(S.stations.length?stop:'')+learn+(pick==null?'':effect(k,pick)), stop ? '' : why==='cash' ? '<p class="bad">אין מספיק כסף לקנייה הזאת.</p>' : `<button class="btn ${it.exp&&!S.exp[it.exp]?'ghost':'green'}" data-a="call" data-k="${k}">🙋 קראו למדריך${pick==null?'':' · '+nis(it.price)}</button>`];
@@ -133,6 +133,7 @@ const SHEETS = {
     const E=EXPERIMENTS[k], n=E.steps.length, i=Math.min(S.prog[k]||0, n), m=S.meas[k]||{};
     const bar = `<div class="progress">${Array.from({length:n+1},(_,x)=>`<i class="${x<=i?'on':''}"></i>`).join('')}</div>`;
     const prev = i ? `<button class="btn ghost" data-a="step" data-d="-1">הקודם</button>` : '';
+    if(i<n && E.steps[i].game) return [E.title, bar+Co2Game.html(m), `${prev}<button class="btn ${m.ok?'green':'ghost'}" data-a="step" data-d="1">הבא</button>`, 'wide'];
     if(i<n){ const s=E.steps[i], F=(MEASURE[k]||{})[i]||[];
       return [E.title, `${bar}<div class="two"><div class="pics"><img src="${s.img}" alt="">${s.img2?`<img src="${s.img2}" alt="">`:''}</div><div><p>${s.text}</p>
         ${F.map(f=>`<div class="field"><b>${f.label}</b>${f.type==='num'?`<input data-f="meas" data-id="${f.id}" inputmode="decimal" maxlength="7" autocomplete="off" value="${m[f.id]!=null?m[f.id]:''}" placeholder="אמפר">`:`<span class="picks">${f.o.map(o=>`<button class="${m[f.id]===o?'sel':''}" data-a="meas" data-id="${f.id}" data-v="${o}">${o}</button>`).join('')}</span>`}</div>`).join('')}</div></div>`,
@@ -188,6 +189,8 @@ function drawEnd(){
 }
 
 /* ---------- actions ---------- */
+/* repaints the mini-game only while it is on screen */
+const gameDraw = k => () => { if(sheet && sheet.name==='exp' && sheet.k===k && (EXPERIMENTS[k].steps[S.prog[k]||0]||{}).game) drawSheet(true); };
 const ACTIONS = {
   open: el => { closeOver(); openSheet('item', el.dataset.k); },
   close: () => { save(); closeSheet(); draw(); },
@@ -197,8 +200,11 @@ const ACTIONS = {
   exp: el => { const k=el.dataset.k; if(S.prog[k]==null || S.exp[k]) S.prog[k]=S.exp[k]?EXPERIMENTS[k].steps.length:0; save(); sheet={name:'exp', k, from:sheet&&sheet.k}; drawSheet(); },
   meas: el => { const k=sheet.k; (S.meas[k]=S.meas[k]||{})[el.dataset.id]=el.dataset.v; save(); drawSheet(true); },
   step: el => { const k=sheet.k, i=S.prog[k]||0, d=+el.dataset.d;
+    if(d>0 && (EXPERIMENTS[k].steps[i]||{}).game && !(S.meas[k]||{}).ok) return toast('קודם מסיימים את המשחקון');
     if(d>0){ const miss=((MEASURE[k]||{})[i]||[]).find(f=>(S.meas[k]||{})[f.id]==null); if(miss) return toast('רשמו קודם: '+miss.label); }
     S.prog[k]=Math.max(0, i+d); save(); drawSheet(); },
+  co2: el => { const k=sheet.k, m=S.meas[k]=S.meas[k]||{}; if(Co2Game.tap(m, el.dataset.v, gameDraw(k))) save(); },
+  co2replay: () => Co2Game.run(gameDraw(sheet.k)),
   expDone: () => { const k=sheet.k, t=((S.answers[k]||{}).text||'').trim();
     for(const [i,F] of Object.entries(MEASURE[k]||{})) if(F.some(f=>(S.meas[k]||{})[f.id]==null)){ S.prog[k]=+i; drawSheet(); return toast('חסרה מדידה בשלב הזה'); }
     if(t.length<MIN_TEXT) return toast('הסבירו במשפט אחד לפחות מה גיליתם');
@@ -261,7 +267,7 @@ function onGuide(v){
   if(phaseEnd()!==was){ closeOver(); draw(); }
   const changed = STATION_ORDER.filter(k => locked(k)!==shut.includes(k));
   if(changed.length && !phaseEnd()){ draw(); if(sheet && sheet.name==='item' && changed.includes(sheet.k)) drawSheet(true);
-    const now = changed.filter(k => !locked(k)); if(now.length) toast(`המדריך פתח לקנייה: ${now.map(k=>STATIONS[k].full).join(', ')}. סכמו את הניסוי וקנו.`); }
+    const now = changed.filter(k => !locked(k)); if(now.length) toast(`המדריך פתח לקנייה: ${now.map(k=>STATIONS[k].full).join(', ')}. לחצו עליה כדי להמשיך.`); }
 }
 (async () => {
   try{ session = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}
