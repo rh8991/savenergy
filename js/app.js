@@ -8,7 +8,7 @@ let session = null;      // {c: classCode, g: groupNumber}
 let S = null;            // group state, saved to groups/g<N>
 let guide = {};          // the guide's branch: control, decisions, reset
 let sheet = null;        // open sheet: {name, k}
-let unwatch = null;
+let unwatch = null, unclaim = null;
 
 const nis = n => n.toLocaleString() + ' ₪';
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
@@ -167,13 +167,42 @@ const guideCode = v => { const c=(guide.control||{}).guideCode; return v!=='' &&
 function toast(t){ const e=$('#toast'); e.textContent=t; e.className='show'; clearTimeout(toastT); toastT=setTimeout(()=>e.className='',3500); }
 
 /* ---------- start and end ---------- */
-function drawIntro(){
-  closeSheet(); $('#app').className='plain';
-  const code = new URLSearchParams(location.search).get('class')||'';
-  $('#app').innerHTML = `<div class="card intro"><div class="logos"><img src="${IMG(1)}" alt="טכנודע"><img src="${IMG(2)}" alt="לוויתן"></div><h1 class="logo-text">savenergy</h1>
-    <label class="cc">קוד כיתה <input id="classcode" inputmode="numeric" maxlength="6" autocomplete="off" value="${esc(code)}" placeholder="----"></label><p>לחצו על מספר הקבוצה שלכם</p>
-    <div class="groups">${Array.from({length:Math.min(16,CONFIG.GROUPS)},(_,i)=>`<button data-a="join" data-g="${i+1}"><img src="${IMG(16+i)}" alt="קבוצה ${i+1}"></button>`).join('')}</div><p id="joinerr" class="bad"></p>
-    <small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`;
+/* two steps: the class code, checked against the guide's page, and then the group */
+let lobby = null, claims = {}, unclaims = null, busy = false;       // lobby: the class whose groups are shown
+const introCard = body => { closeSheet(); $('#app').className='plain'; $('#app').innerHTML = `<div class="card intro"><div class="logos"><img src="${IMG(1)}" alt="טכנודע"><img src="${IMG(2)}" alt="לוויתן"></div><h1 class="logo-text">savenergy</h1>
+    ${body}<small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`; };
+const isTaken = g => !!claims['g'+g] && !Sync.mine(claims['g'+g]);
+function drawIntro(){ lobby ? drawGroups() : drawClass(); }
+function drawClass(code='', err=''){
+  introCard(`<label class="cc">קוד כיתה <input id="classcode" inputmode="numeric" maxlength="6" autocomplete="off" value="${esc(code)}" placeholder="----"></label><p>הקלידו את הקוד שקיבלתם מהמדריך</p>
+    <p id="joinerr" class="bad" role="alert">${err}</p><div class="row"><button class="btn green" data-a="toClass">המשך</button></div>`);
+}
+function drawGroups(err=''){
+  introCard(`<p class="cc">כיתה ${esc(lobby)} <button class="btn ghost" data-a="backToClass">החלפת כיתה</button></p><p>לחצו על מספר הקבוצה שלכם</p>
+    <div class="groups">${Array.from({length:Math.min(16,CONFIG.GROUPS)},(_,i)=>`<button data-a="join" data-g="${i+1}" class="${isTaken(i+1)?'taken':''}"><img src="${IMG(16+i)}" alt="קבוצה ${i+1}">${isTaken(i+1)?'<b>תפוסה</b>':''}</button>`).join('')}</div><p id="joinerr" class="bad" role="alert">${err}</p>`);
+}
+function closeLobby(){ if(unclaims) unclaims(); unclaims=null; lobby=null; claims={}; }
+function openLobby(c, err){
+  closeLobby(); lobby=c; drawGroups(err);
+  let seen = '{}';
+  unclaims = Sync.watchClaims(c, v => { claims=v||{}; const j=JSON.stringify(claims); if(j===seen || session) return; seen=j; const e=$('#joinerr'); drawGroups(e?e.textContent:''); });
+}
+async function tryClass(c){
+  if(busy) return; if(!/^\d{3,6}$/.test(c)) return drawClass(c, 'הקלידו את קוד הכיתה, מספרים בלבד');
+  busy=true; const b=$('[data-a="toClass"]'); if(b){ b.disabled=true; b.textContent='בודקים…'; }
+  const r = await Sync.checkClass(c); busy=false;
+  if(r==='ok') openLobby(c); else drawClass(c, r==='none' ? 'לא מצאנו כיתה עם הקוד הזה. בדקו את הקוד עם המדריך.' : 'אין חיבור לאינטרנט. בדקו את הרשת ונסו שוב.');
+}
+async function join(g, force){
+  if(busy || !lobby) return; busy=true; const c=lobby;
+  try{
+    const now = await Sync.getClaim(c, g);
+    if(now && !Sync.mine(now) && !force){ busy=false;
+      return over(`<h2>קבוצה ${g} כבר פתוחה בטאבלט אחר</h2><p>בדקו שבחרתם את המספר הנכון. אם אתם מחליפים טאבלט, אפשר להמשיך כאן, והמשחק ייסגר בטאבלט הקודם.</p><div class="row"><button class="btn" data-a="overClose">לבחור קבוצה אחרת</button><button class="btn ghost" data-a="takeover" data-g="${g}">להמשיך בטאבלט הזה</button></div>`); }
+    await Sync.claim(c, g);
+  }catch(e){ busy=false; closeOver(); const p=$('#joinerr'); if(p) p.textContent='אין חיבור לאינטרנט. בדקו את הרשת ונסו שוב.'; return; }
+  busy=false; closeLobby(); closeOver();
+  session={c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true);
 }
 function showIntro(){ over(`<h2>איך משחקים?</h2>${RULES_HTML}<div class="row"><button class="btn green" data-a="start">הבנו, מתחילים ממקור אנרגיה</button></div>`, 'howto'); }
 let fbOpen = false;
@@ -226,12 +255,13 @@ const ACTIONS = {
   fbSend: () => { const d=S.fbDraft||{}, miss=FEEDBACK.find(q=>q.req && !String(d[q.id]||'').trim());
     if(miss){ $('#fberr').textContent='חסרה תשובה: '+miss.q; return; }
     S.feedback=Object.assign({at:Date.now()}, d); S.fbDraft=null; save(); drawEnd(); $('#app').scrollTop=0; },
-  join: async el => { const c=$('#classcode').value.trim();
-    if(!/^\d{3,6}$/.test(c)){ $('#joinerr').textContent='הקלידו קודם את קוד הכיתה שקיבלתם מהמדריך'; return; }
-    session={c, g:+el.dataset.g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true); }
+  toClass: () => tryClass($('#classcode').value.trim()),
+  backToClass: () => { closeLobby(); drawClass(); },
+  join: el => join(+el.dataset.g),
+  takeover: el => join(+el.dataset.g, true)
 };
 document.addEventListener('click', e => { const el=e.target.closest('[data-a]'); if(el && ACTIONS[el.dataset.a]) ACTIONS[el.dataset.a](el); });
-document.addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='mcode') ACTIONS.codeOk(); });
+document.addEventListener('keydown', e => { if(e.key!=='Enter') return; if(e.target.id==='mcode') ACTIONS.codeOk(); if(e.target.id==='classcode') ACTIONS.toClass(); });
 /* typed text goes to S at once and is sent when the field loses focus */
 document.addEventListener('input', e => { const {f,k,id}=e.target.dataset, v=e.target.value; if(!f || !S) return;
   if(f==='reason') S.reasons[k]=v;
@@ -251,13 +281,25 @@ GuideCard.bind((id, ok, note) => { closeOver(); decide({id, ok, note}); });
 
 /* ---------- entering a group, and everything the guide sends ---------- */
 Sync.onStatus(s => document.querySelectorAll('.dot-sync').forEach(d => d.className='dot-sync '+s));
-function leave(){ if(unwatch) unwatch(); unwatch=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); draw(); }
+function forget(){ [unwatch, unclaim].forEach(f => f && f()); unwatch=unclaim=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); }
+/* the guide moves this tablet to another group: the group is free for the next tablet */
+async function leave(){ const {c,g}=session; forget(); try{ await Sync.claim(c,g,false); }catch(e){} openLobby(c); }
+/* one tablet per group: the last one to enter plays, the other returns to the group screen */
+function onClaims(v){
+  if(!session) return; const {c,g}=session, now=(v||{})['g'+g];
+  if(!now) return void Sync.claim(c,g).catch(()=>{});            // reset by the guide, or saved by an earlier version
+  if(!Sync.mine(now)) lost(c,g);
+}
+function lost(c,g){ Sync.drop(c,g); forget(); openLobby(c, `קבוצה ${g} נפתחה בטאבלט אחר. אם זו טעות, קראו למדריך.`); }
 async function enter(joined){
+  if(!joined) try{ const {c,g}=session, now=await Sync.getClaim(c,g); if(now && !Sync.mine(now)) return lost(c,g); }catch(e){}   // offline: play on, watchClaims checks later
   const l = await Sync.load(session.c, session.g); guide = l.guide||{};
   S = Object.assign(fresh(), l.state||{}); fbOpen=false; save(); draw();
   if((joined || !S.seen) && !phaseEnd()) showIntro();
   if(unwatch) unwatch();
   unwatch = Sync.watchGuide(session.c, onGuide);
+  if(unclaim) unclaim();
+  unclaim = Sync.watchClaims(session.c, onClaims);
 }
 function onGuide(v){
   const was = phaseEnd(), shut = STATION_ORDER.filter(locked); guide = v||{};
@@ -272,5 +314,5 @@ function onGuide(v){
 (async () => {
   try{ session = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}
   const c = new URLSearchParams(location.search).get('class');
-  if(session && (!c || c===session.c)) await enter(); else { session=null; draw(); }
+  if(session && (!c || c===session.c)) await enter(); else { session=null; draw(); if(c) await tryClass(c); }
 })();

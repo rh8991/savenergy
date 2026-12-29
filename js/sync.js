@@ -3,6 +3,7 @@
    Without FIREBASE_DB_URL it falls back to localStorage (same device only).
 
    /classes/<code>/groups/g<N>            written by the group tablet only
+   /classes/<code>/claims/g<N>            {id: tablet, at} – the one tablet that plays this group now
    /classes/<code>/guide/control          written by the guide: {phase, open, guideCode}
    /classes/<code>/guide/decisions/g<N>   written by the guide: {id, ok, note, at}
    /classes/<code>/guide/reset            written by the guide: {all|g<N>: timestamp}
@@ -14,6 +15,9 @@ const Sync = (() => {
   const url = p => `${DB}/${p}.json`;
   const readLS = k => { try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } };
   const writeLS = (k,v) => { try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
+  /* a random name for this tablet, so that two tablets never write the same group */
+  const device = readLS('sv-device') || Date.now().toString(36) + Math.random().toString(36).slice(2,8); writeLS('sv-device', device);
+  const claimsKey = c => `sv-${c}-claims`;
   let pending = null, timer = null, status = 'ok', onStatus = () => {};
   const setStatus = s => { status = s; onStatus(s); };
   const timed = (u, o={}) => fetch(u, Object.assign({signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined}, o));
@@ -32,6 +36,10 @@ const Sync = (() => {
     if(!pending) return;
     const {c,g,data} = pending;
     try{
+      const q = await timed(url(`classes/${c}/claims/g${g}`)); if(!q.ok) throw new Error(q.status);
+      const owner = await q.json();
+      if(!pending || pending.data !== data) return;    // left the group, or a newer save is already scheduled
+      if(owner && owner.id !== device){ pending = null; return; }   // another tablet took over; watchClaim tells the app
       const r = await timed(url(`classes/${c}/groups/g${g}`), {method:'PUT', body:data});
       if(!r.ok) throw new Error(r.status);
       if(pending && pending.data === data) pending = null;
@@ -71,6 +79,27 @@ const Sync = (() => {
     get status(){ return status; },
     onStatus(fn){ onStatus = fn; },
 
+    /* ----- entering: which class, which group ----- */
+    /* 'ok' | 'none' | 'offline'. A class exists once the guide's page opened it (that writes guideCode) */
+    async checkClass(c){
+      if(!online) return ((readLS(guideKey(c))||{}).control||{}).guideCode ? 'ok' : 'none';
+      try{ const r = await timed(url(`classes/${c}/guide/control/guideCode`)); if(!r.ok) throw new Error(r.status); return (await r.json()) ? 'ok' : 'none'; }
+      catch(e){ return 'offline'; }
+    },
+    mine: claim => !!claim && claim.id === device,
+    watchClaims(c, cb){ return online ? live(`classes/${c}/claims`, v => cb(v||{})) : liveLocal(() => readLS(claimsKey(c)) || {}, cb); },
+    async getClaim(c, g){                              // throws when offline
+      if(!online) return (readLS(claimsKey(c))||{})['g'+g] || null;
+      const r = await timed(url(`classes/${c}/claims/g${g}`)); if(!r.ok) throw new Error(r.status); return r.json();
+    },
+    async claim(c, g, on=true){                        // take the group, or free it; throws when offline
+      const v = on ? {id:device, at:Date.now()} : null;
+      if(!online){ writeLS(claimsKey(c), setAt(readLS(claimsKey(c)), 'g'+g, v)); return; }
+      const r = await timed(url(`classes/${c}/claims/g${g}`), {method:'PUT', body:JSON.stringify(v)}); if(!r.ok) throw new Error(r.status);
+    },
+    /* this tablet lost the group: forget its copy, so an old state never returns */
+    drop(c, g){ clearTimeout(timer); pending = null; writeLS(lsKey(c,g), null); },
+
     /* ----- group side ----- */
     save(c, g, data){
       data.updated = Date.now(); writeLS(lsKey(c,g), data);
@@ -109,12 +138,14 @@ const Sync = (() => {
     async resetGroup(c, g){
       if(online) await timed(url(`classes/${c}/groups/g${g}`), {method:'DELETE'});
       writeLS(lsKey(c,g), null);
+      await Sync.claim(c, g, false);                   // a tablet that is still open takes it again by itself
       await put(c, `decisions/g${g}`, null); await put(c, `control/open/g${g}`, null);
       await put(c, `reset/g${g}`, Date.now());
     },
     async resetClass(c){
       if(online) await timed(url(`classes/${c}/groups`), {method:'DELETE'});
       for(let i=1;i<=16;i++) writeLS(lsKey(c,i), null);
+      if(online) await timed(url(`classes/${c}/claims`), {method:'DELETE'}); else writeLS(claimsKey(c), null);
       await put(c, 'decisions', null); await put(c, 'control/open', null); await put(c, 'control/phase', 'play'); await put(c, 'control/demo', null);
       await put(c, 'reset/all', Date.now());
     }
