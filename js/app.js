@@ -5,6 +5,7 @@
 const $ = s => document.querySelector(s);
 const SESSION_KEY = 'sv-session';
 let session = null;      // {c: classCode, g: groupNumber}
+let saved = null;        // the game this tablet played last; opening the page offers it, and does not enter by itself
 let S = null;            // group state, saved to groups/g<N>
 let guide = {};          // the guide's branch: control, decisions, reset
 let sheet = null;        // open sheet: {name, k}
@@ -170,7 +171,7 @@ function toast(t){ const e=$('#toast'); e.textContent=t; e.className='show'; cle
 /* two steps: the class code, checked against the guide's page, and then the group */
 let lobby = null, claims = {}, unclaims = null, busy = false;       // lobby: the class whose groups are shown
 const introCard = body => { closeSheet(); $('#app').className='plain'; $('#app').innerHTML = `<div class="card intro"><div class="logos"><img src="${IMG(1)}" alt="טכנודע"><img src="${IMG(2)}" alt="לוויתן"></div><h1 class="logo-text">savenergy</h1>
-    ${body}<small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`; };
+    ${body}${saved?`<div class="row resume"><button class="btn ghost" data-a="resume">להמשיך את המשחק הקודם: כיתה ${esc(saved.c)}, קבוצה ${esc(saved.g)}</button></div>`:''}<small>הפרוייקט נתמך על ידי החברות השותפות במאגר לוויתן</small></div>`; };
 const isTaken = g => !!claims['g'+g] && !Sync.mine(claims['g'+g]);
 function drawIntro(){ lobby ? drawGroups() : drawClass(); }
 function drawClass(code='', err=''){
@@ -202,7 +203,8 @@ async function join(g, force){
     await Sync.claim(c, g);
   }catch(e){ busy=false; closeOver(); const p=$('#joinerr'); if(p) p.textContent='אין חיבור לאינטרנט. בדקו את הרשת ונסו שוב.'; return; }
   busy=false; closeLobby(); closeOver();
-  session={c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true);
+  if(saved && (saved.c!==c || saved.g!==g)) release(saved);        // a new game here frees the previous group
+  saved=null; session={c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true);
 }
 function showIntro(){ over(`<h2>איך משחקים?</h2>${RULES_HTML}<div class="row"><button class="btn green" data-a="start">הבנו, מתחילים ממקור אנרגיה</button></div>`, 'howto'); }
 let fbOpen = false;
@@ -256,6 +258,7 @@ const ACTIONS = {
     if(miss){ $('#fberr').textContent='חסרה תשובה: '+miss.q; return; }
     S.feedback=Object.assign({at:Date.now()}, d); S.fbDraft=null; save(); drawEnd(); $('#app').scrollTop=0; },
   toClass: () => tryClass($('#classcode').value.trim()),
+  resume,
   backToClass: () => { closeLobby(); drawClass(); },
   join: el => join(+el.dataset.g),
   takeover: el => join(+el.dataset.g, true)
@@ -281,6 +284,8 @@ GuideCard.bind((id, ok, note) => { closeOver(); decide({id, ok, note}); });
 
 /* ---------- entering a group, and everything the guide sends ---------- */
 Sync.onStatus(s => document.querySelectorAll('.dot-sync').forEach(d => d.className='dot-sync '+s));
+async function release({c,g}){ try{ if(Sync.mine(await Sync.getClaim(c,g))) await Sync.claim(c,g,false); }catch(e){} }
+async function resume(){ if(busy || !saved) return; closeLobby(); session=saved; saved=null; await enter(); }
 function forget(){ [unwatch, unclaim].forEach(f => f && f()); unwatch=unclaim=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); }
 /* the guide moves this tablet to another group: the group is free for the next tablet */
 async function leave(){ const {c,g}=session; forget(); try{ await Sync.claim(c,g,false); }catch(e){} openLobby(c); }
@@ -312,7 +317,7 @@ function onGuide(v){
     const now = changed.filter(k => !locked(k)); if(now.length) toast(`המדריך פתח לקנייה: ${now.map(k=>STATIONS[k].full).join(', ')}. לחצו עליה כדי להמשיך.`); }
 }
 (async () => {
-  try{ session = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}
+  try{ saved = JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){}
   const c = new URLSearchParams(location.search).get('class');
-  if(session && (!c || c===session.c)) await enter(); else { session=null; draw(); if(c) await tryClass(c); }
+  draw(); if(c) await tryClass(c);
 })();
