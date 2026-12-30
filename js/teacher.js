@@ -50,8 +50,8 @@ function render(){
   const open=[...document.querySelectorAll('details[open]')].map(d=>d.closest('[data-req]')&&d.closest('[data-req]').dataset.req);
   const Q=queue(), end=control().phase==='feedback';
   $('#t').innerHTML = `<header class="top"><b class="logo">savenergy</b><span class="classbox">כיתה <b>${T.code}</b><i id="syncdot" class="dot-sync ${Sync.status}"></i></span></header>
-    ${Sync.online?'':'<p class="alert">מצב מקומי: Firebase לא הוגדר, ורואים רק לשוניות במכשיר הזה.</p>'}${msg?`<p class="alert" role="alert">${msg}</p>`:''}${end?'<p class="alert info">הפעילות הסתיימה והמשוב פתוח לכולם.</p>':''}
-    <nav>${[['queue','תור'],['groups','קבוצות'],['answers','תשובות ומשוב'],['manage','ניהול']].map(([k,l])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${l}${k==='queue'&&Q.length?`<i>${Q.length}</i>`:''}</button>`).join('')}</nav>
+    ${Sync.online?'':'<p class="alert">מצב מקומי: Firebase לא הוגדר, ורואים רק לשוניות במכשיר הזה.</p>'}${msg?`<p class="alert" role="alert">${msg}</p>`:''}${end?'<p class="alert info">הפעילות הסתיימה והשאלון פתוח לכולם.</p>':''}
+    <nav>${[['queue','תור'],['groups','קבוצות'],['answers','תשובות'],['manage','ניהול']].map(([k,l])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${l}${k==='queue'&&Q.length?`<i>${Q.length}</i>`:''}</button>`).join('')}</nav>
     <div id="body">${VIEWS[tab]()}</div>`;
   open.forEach(id=>{ const d=id&&document.querySelector(`[data-req="${id}"] details`); if(d) d.open=true; });
   if(fid){ const n=fid==='#'?$('#setcode'):document.querySelector(`.gnote[data-id="${fid}"]`); if(n){ if(fid==='#') n.value=sc; n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } }
@@ -63,13 +63,14 @@ const DEMOS = Object.keys(EXPERIMENTS).filter(e => EXPERIMENTS[e].teacherDemo);
 const isOpen = e => !!(control().demo||{})[e];
 const demoCard = e => { const E=EXPERIMENTS[e], st=STATIONS[STATION_ORDER.find(k=>STATIONS[k].exp===e)], on=isOpen(e); return `<div class="card panel demo" data-req="demo-${e}"><img src="${st.img}" alt=""><div><h3>${E.title}</h3><p>${on?'פתוח לקנייה לכל הקבוצות.':`${st.full} נעולה לכל הקבוצות. עשו את הניסוי מול התלמידים, ואז פתחו אותה לקנייה.`}</p>
   <button class="btn ${on?'ghost':'green'}" data-act="demo" data-e="${e}">${on?'לנעול שוב':'עשיתי את הניסוי, לפתוח לקנייה'}</button></div><details><summary>הוראות הניסוי ודגשים</summary><ol>${E.demoSteps.map(s=>`<li>${s.text}<div class="pics">${[s.img,s.img2].filter(Boolean).map(i=>`<img src="${i}" alt="" loading="lazy">`).join('')}</div></li>`).join('')}</ol><p><b>דגש:</b> ${E.teacherNote}</p></details></div>`; };
+const formCard = () => `<div class="card panel"><p>הקבוצות ממלאות את השאלון ב-Google Forms, והתשובות נשמרות שם. כדי לראות אותן צריך להיות מחוברים לחשבון Google עם הרשאה לשאלון.</p><a class="btn" href="${CONFIG.FORM_ANSWERS_URL}" target="_blank" rel="noopener">לתשובות ב-Google Forms</a></div>`;
 const VIEWS = {
   queue: () => { const Q=queue(), shut=list().length?DEMOS.filter(e=>!isOpen(e)).map(demoCard).join(''):''; if(Q.length) return `${shut}<div class="queue">${Q.map(({g,s})=>GuideCard.html(g,s,sending.has(s.req.id))).join('')}</div>`;
     return `${shut}<div class="card empty"><h2>${list().length?'אין בקשות כרגע':'עוד אין קבוצות מחוברות'}</h2><p>${list().length?'כשקבוצה תקרא לכם, הבקשה תופיע כאן עם צליל.':`פתחו בטאבלטים את הקישור, או הקלידו בהם את קוד הכיתה <b>${T.code}</b>:`}</p>${list().length?'':`<p><a href="${esc(link())}" target="_blank" rel="noopener">${esc(link())}</a></p>`}</div>`; },
   groups: () => { const L=list(), R=[...L].sort((a,b)=>(G.done(b.s)-G.done(a.s))||(G.count(b.s)-G.count(a.s))||(G.cash(b.s)-G.cash(a.s))||(G.damage(a.s)-G.damage(b.s)));
     if(!L.length) return VIEWS.queue();
     return `<div class="grid">${R.map(({g,s},i)=>{ const sup=G.supply(s), dem=G.demand(s), done=G.done(s), mid=Object.keys(s.prog||{}).find(e=>!(s.exp||{})[e]);
-      const now=s.feedback?'מילאו משוב':s.req?'מחכים לכם':done?'הבית עובד':s.note?'מתקנים':mid?`באמצע ${EXPERIMENTS[mid].title}`:'בוחרים';
+      const now=s.feedback?'פתחו את השאלון':s.req?'מחכים לכם':done?'הבית עובד':s.note?'מתקנים':mid?`באמצע ${EXPERIMENTS[mid].title}`:'בוחרים';
       return `<div class="card gcard"><h3>${done?`<span class="rank">🏆 ${i+1}</span>`:''}קבוצה ${g}<small>${now} · ${ago(s.updated)}</small></h3><img class="h" src="${G.house(s)}" alt="">
         <div class="kv"><span>זרם בשימוש / זמין</span><b class="${dem>sup?'bad':''}">${dem} / ${sup}</b></div><div class="kv"><span>זיהום</span>${dots(G.damage(s))}</div>
         <div class="kv"><span>כסף שצריך להיות בשקית</span><b>${G.cash(s).toLocaleString()} ₪</b></div>
@@ -77,11 +78,13 @@ const VIEWS = {
   answers: () => { const L=list(), none='<p class="muted">עוד אין תשובות.</p>';
     return Object.entries(EXPERIMENTS).map(([k,E])=>`<div class="card panel"><h3>${E.title}</h3><p class="muted">${E.question}</p>${L.filter(({s})=>(s.exp||{})[k]&&(s.answers||{})[k]).map(({g,s})=>`<div class="ans"><b>קבוצה ${g}</b><p>${esc(s.answers[k].text)}</p><small>${G.readings(s,k).map(r=>`<span class="${r.warn?'warn':''}">${r.label} ${esc(r.value)}</span>`).join('')}</small></div>`).join('')||none}</div>`).join('')
       + `<div class="card panel"><h3>למה בחרו</h3>${L.filter(({s})=>Object.values(s.reasons||{}).some(Boolean)).map(({g,s})=>`<div class="ans"><b>קבוצה ${g}</b>${Object.entries(s.reasons).filter(([,v])=>v).map(([k,v])=>`<p>${isStation(k)?STATIONS[k].full:CONSUMERS[k].name}: ${esc(v)}</p>`).join('')}</div>`).join('')||none}</div>`
-      + `<h2 class="sep">משוב</h2>` + FEEDBACK.map(q=>`<div class="card panel"><h3>${q.q}</h3>${L.filter(({s})=>s.feedback&&s.feedback[q.id]).map(({g,s})=>`<div class="ans"><b>קבוצה ${g}</b><p>${esc(s.feedback[q.id])}</p></div>`).join('')||'<p class="muted">עוד אין משובים.</p>'}</div>`).join(''); },
+      + `<h2 class="sep">שאלון הסיום</h2>${formCard()}`
+      + FEEDBACK.filter(q=>L.some(({s})=>s.feedback&&s.feedback[q.id])).map(q=>`<div class="card panel"><h3>${q.q}</h3>${L.filter(({s})=>s.feedback&&s.feedback[q.id]).map(({g,s})=>`<div class="ans"><b>קבוצה ${g}</b><p>${esc(s.feedback[q.id])}</p></div>`).join('')}</div>`).join('');   // classes that answered inside the game, before the Google Form
+  },
   manage: () => { const L=list(), end=control().phase==='feedback', op=control().open||{};
-    return `<div class="card panel"><h3>סיום פעילות ומשוב</h3><p>${end?'כל הטאבלטים מציגים סיכום ומשוב. אפשר לחזור למשחק בלי לאבד נתונים.':'הכפתור מעביר את כל הטאבלטים לסיכום ואז למשוב. עד אז הקבוצות לא רואות את המשוב.'}</p>
+    return `<div class="card panel"><h3>סיום פעילות ושאלון</h3><p>${end?'כל הטאבלטים מציגים סיכום וקישור לשאלון. אפשר לחזור למשחק בלי לאבד נתונים.':'הכפתור מעביר את כל הטאבלטים לסיכום עם כפתור לשאלון. עד אז הקבוצות לא רואות את השאלון.'}</p>
         <button class="btn ${end?'ghost':'green'}" data-act="phase">${end?'לחזור למשחק':'סיום פעילות'}</button>
-        ${!end&&L.length?`<h4>לקבוצה שסיימה מוקדם</h4><div class="row">${L.map(({g,s})=>`<button class="btn ghost ${op['g'+g]?'sel':''}" data-act="open" data-g="${g}">${op['g'+g]?'✓ ':''}קבוצה ${g}${s.feedback?' (מילאו)':''}</button>`).join('')}</div>`:''}</div>
+        ${!end&&L.length?`<h4>לקבוצה שסיימה מוקדם</h4><div class="row">${L.map(({g,s})=>`<button class="btn ghost ${op['g'+g]?'sel':''}" data-act="open" data-g="${g}">${op['g'+g]?'✓ ':''}קבוצה ${g}${s.feedback?' (פתחו את השאלון)':''}</button>`).join('')}</div>`:''}</div>
       ${DEMOS.map(demoCard).join('')}
       <div class="card panel"><h3>קוד מדריך לגיבוי</h3><p class="code">${esc(control().guideCode||'----')}</p><p>אם אין לכם מכשיר או רשת: בטאבלט של הקבוצה לחצו לחיצה ארוכה על מסך ההמתנה והקלידו את הקוד. אם הילדים ראו אותו, החליפו.</p><button class="btn ghost" data-act="gcode">להחליף קוד</button></div>
       <div class="card panel"><h3>כיתה ${T.code}</h3><p>קישור לטאבלטים: <a href="${esc(link())}" target="_blank" rel="noopener">${esc(link())}</a></p><button class="btn" data-act="newclass">כיתה חדשה</button>
@@ -95,7 +98,7 @@ GuideCard.bind(async (id, ok, note) => {
   await act(() => Sync.decide(T.code, x.g, {id, ok, note})); sending.delete(id); render();
 });
 const DO = {
-  phase: () => { const end=control().phase==='feedback'; if(end || confirm('לסיים את הפעילות? כל הטאבלטים יעברו לסיכום ולמשוב.')) act(() => Sync.control(T.code,'phase',end?'play':'feedback')); },
+  phase: () => { const end=control().phase==='feedback'; if(end || confirm('לסיים את הפעילות? כל הטאבלטים יעברו לסיכום ולשאלון.')) act(() => Sync.control(T.code,'phase',end?'play':'feedback')); },
   open: g => act(() => Sync.control(T.code, `open/g${g}`, (control().open||{})['g'+g] ? null : true)),
   demo: (g,e) => act(() => Sync.control(T.code, `demo/${e}`, isOpen(e) ? null : true)),
   gcode: () => act(() => Sync.control(T.code,'guideCode',newCode())),

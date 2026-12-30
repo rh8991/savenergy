@@ -207,16 +207,13 @@ async function join(g, force){
   saved=null; session={c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true);
 }
 function showIntro(){ over(`<h2>איך משחקים?</h2>${RULES_HTML}<div class="row"><button class="btn green" data-a="start">הבנו, מתחילים ממקור אנרגיה</button></div>`, 'howto'); }
-let fbOpen = false;
+/* the questionnaire is a Google Form in a new tab, so the game stays open behind it. S.feedback only says that the group opened it */
 function drawEnd(){
-  closeSheet(); $('#app').className='plain'; const f=S.feedback, d=S.fbDraft||{};
-  if(f){ $('#app').innerHTML=`<div class="card end"><h1>תודה על המשוב!</h1><p>סיימתם את הפעילות. החזירו את הציוד למדריך.</p></div>`; return; }
-  if(!fbOpen){ $('#app').innerHTML=`<div class="card end"><h1>${G.done(S)?'🎉 הבית שלכם עובד!':'סיימנו לשחק'}</h1><img class="film" src="${G.house(S)}" alt="">
+  closeSheet(); $('#app').className='plain'; const f=S.feedback;
+  $('#app').innerHTML=`<div class="card end"><h1>${G.done(S)?'🎉 הבית שלכם עובד!':'סיימנו לשחק'}</h1><img class="film" src="${G.house(S)}" alt="">
       <div class="sumrow"><div><b>${G.count(S)}/5</b>מכשירים</div><div><b>${G.demand(S)}/${G.supply(S)}</b>אמפר</div><div><b>${G.damage(S)}</b>זיהום</div><div><b>${nis(G.cash(S))}</b>נשארו</div></div>
-      <p>ספרו את השטרות בשקית ובדקו שהסכום מתאים.</p><button class="btn" data-a="fbOpen">למשוב הסיום</button></div>`; return; }
-  $('#app').innerHTML=`<div class="card end fb"><h1>משוב – חוסכים באנרגיה</h1><p>ענו ברצינות ובסבלנות. התשובות עוזרות לנו לשפר את השיעור. שאלות עם * הן חובה.</p>
-    ${FEEDBACK.map(q=>`<fieldset><legend>${q.q}${q.req?' *':''}</legend>${q.type==='radio'?q.o.map((o,i)=>`<label><input type="radio" name="${q.id}" data-f="fb" data-k="${q.id}" value="${i}" ${d[q.id]===o?'checked':''}>${o}</label>`).join(''):`<textarea data-f="fb" data-k="${q.id}" rows="3" maxlength="800" aria-label="${q.q}">${esc(d[q.id]||'')}</textarea>`}</fieldset>`).join('')}
-    <p id="fberr" class="bad"></p><button class="btn green" data-a="fbSend">שליחת המשוב</button></div>`;
+      <p>${f?'מילאתם ושלחתם את השאלון? תודה! החזירו את הציוד למדריך.':'ספרו את השטרות בשקית ובדקו שהסכום מתאים. אחר כך ענו על השאלון.'}</p>
+      <a class="btn ${f?'ghost':'green'}" data-a="form" href="${CONFIG.FORM_URL}" target="_blank" rel="noopener">${f?'לפתוח שוב את השאלון':'לשאלון הסיום'}</a></div>`;
 }
 
 /* ---------- actions ---------- */
@@ -253,10 +250,8 @@ const ACTIONS = {
   start: () => { S.seen=true; save(); closeOver(); draw(); },
   codeOk: () => codeCb && codeCb($('#mcode').value.trim()), codeNo: () => { codeCb=null; closeOver(); if(S && S.req && backup) showWait(); backup=false; },
   who: () => showCode('החלפת קבוצה – קוד מדריך', v=>guideCode(v)||v===CONFIG.TEACHER_PIN, () => { closeOver(); leave(); }),
-  fbOpen: () => { fbOpen=true; drawEnd(); $('#app').scrollTop=0; },
-  fbSend: () => { const d=S.fbDraft||{}, miss=FEEDBACK.find(q=>q.req && !String(d[q.id]||'').trim());
-    if(miss){ $('#fberr').textContent='חסרה תשובה: '+miss.q; return; }
-    S.feedback=Object.assign({at:Date.now()}, d); S.fbDraft=null; save(); drawEnd(); $('#app').scrollTop=0; },
+  /* the link itself opens the form; redraw only after the browser has followed it */
+  form: () => { S.feedback=S.feedback||{at:Date.now()}; save(); setTimeout(() => { if(S && phaseEnd()) drawEnd(); }, 300); },
   toClass: () => tryClass($('#classcode').value.trim()),
   resume,
   backToClass: () => { closeLobby(); drawClass(); },
@@ -269,8 +264,7 @@ document.addEventListener('keydown', e => { if(e.key!=='Enter') return; if(e.tar
 document.addEventListener('input', e => { const {f,k,id}=e.target.dataset, v=e.target.value; if(!f || !S) return;
   if(f==='reason') S.reasons[k]=v;
   if(f==='answer') S.answers[k]={text:v, at:Date.now()};
-  if(f==='meas'){ const n=parseFloat(v.replace(',','.')), m=S.meas[sheet.k]=S.meas[sheet.k]||{}; if(v.trim()==='' || !isFinite(n)) delete m[id]; else m[id]=n; }
-  if(f==='fb'){ S.fbDraft=S.fbDraft||{}; const q=FEEDBACK.find(x=>x.id===k); S.fbDraft[k]=q.type==='radio'?q.o[+v]:v; } });
+  if(f==='meas'){ const n=parseFloat(v.replace(',','.')), m=S.meas[sheet.k]=S.meas[sheet.k]||{}; if(v.trim()==='' || !isFinite(n)) delete m[id]; else m[id]=n; } });
 document.addEventListener('change', e => { if(e.target.dataset.f && S) save(); });
 
 /* ---------- backup: the guide holds the waiting screen and types the class's guide code ---------- */
@@ -299,7 +293,7 @@ function lost(c,g){ Sync.drop(c,g); forget(); openLobby(c, `קבוצה ${g} נפ
 async function enter(joined){
   if(!joined) try{ const {c,g}=session, now=await Sync.getClaim(c,g); if(now && !Sync.mine(now)) return lost(c,g); }catch(e){}   // offline: play on, watchClaims checks later
   const l = await Sync.load(session.c, session.g); guide = l.guide||{};
-  S = Object.assign(fresh(), l.state||{}); fbOpen=false; save(); draw();
+  S = Object.assign(fresh(), l.state||{}); save(); draw();
   if((joined || !S.seen) && !phaseEnd()) showIntro();
   if(unwatch) unwatch();
   unwatch = Sync.watchGuide(session.c, onGuide);
@@ -309,7 +303,7 @@ async function enter(joined){
 function onGuide(v){
   const was = phaseEnd(), shut = STATION_ORDER.filter(locked); guide = v||{};
   const at = Sync.resetAt(guide, session.g);
-  if(at > (S.resetSeen||0)){ S=fresh(); fbOpen=false; closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
+  if(at > (S.resetSeen||0)){ S=fresh(); closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
   decide((guide.decisions||{})['g'+session.g]);
   if(phaseEnd()!==was){ closeOver(); draw(); }
   const changed = STATION_ORDER.filter(k => locked(k)!==shut.includes(k));
