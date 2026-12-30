@@ -207,13 +207,22 @@ async function join(g, force){
   saved=null; session={c, g}; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); await enter(true);
 }
 function showIntro(){ over(`<h2>איך משחקים?</h2>${RULES_HTML}<div class="row"><button class="btn green" data-a="start">הבנו, מתחילים ממקור אנרגיה</button></div>`, 'howto'); }
-/* the questionnaire is a Google Form in a new tab, so the game stays open behind it. S.feedback only says that the group opened it */
+/* the questionnaire is a Google Form shown inside the page: on Android tablets a link to it opens the Drive app, which demands an account.
+   Closing only hides it, so answers that were not sent yet are kept. S.feedback only says that the group opened it */
+function openForm(){
+  let el=$('#formview');
+  if(!el){ el=document.createElement('div'); el.id='formview';
+    el.innerHTML=`<div class="formbar"><b>שאלון הסיום</b><button class="btn" data-a="formClose">חזרה לסיכום</button></div><iframe title="שאלון הסיום" src="${CONFIG.FORM_URL}?embedded=true"></iframe>`;
+    document.body.append(el); }
+  el.hidden=false;
+}
+function closeForm(drop){ const el=$('#formview'); if(el){ if(drop) el.remove(); else el.hidden=true; } }
 function drawEnd(){
   closeSheet(); $('#app').className='plain'; const f=S.feedback;
   $('#app').innerHTML=`<div class="card end"><h1>${G.done(S)?'🎉 הבית שלכם עובד!':'סיימנו לשחק'}</h1><img class="film" src="${G.house(S)}" alt="">
       <div class="sumrow"><div><b>${G.count(S)}/5</b>מכשירים</div><div><b>${G.demand(S)}/${G.supply(S)}</b>אמפר</div><div><b>${G.damage(S)}</b>זיהום</div><div><b>${nis(G.cash(S))}</b>נשארו</div></div>
       <p>${f?'מילאתם ושלחתם את השאלון? תודה! החזירו את הציוד למדריך.':'ספרו את השטרות בשקית ובדקו שהסכום מתאים. אחר כך ענו על השאלון.'}</p>
-      <a class="btn ${f?'ghost':'green'}" data-a="form" href="${CONFIG.FORM_URL}" target="_blank" rel="noopener">${f?'לפתוח שוב את השאלון':'לשאלון הסיום'}</a></div>`;
+      <button class="btn ${f?'ghost':'green'}" data-a="form">${f?'לפתוח שוב את השאלון':'לשאלון הסיום'}</button></div>`;
 }
 
 /* ---------- actions ---------- */
@@ -250,8 +259,7 @@ const ACTIONS = {
   start: () => { S.seen=true; save(); closeOver(); draw(); },
   codeOk: () => codeCb && codeCb($('#mcode').value.trim()), codeNo: () => { codeCb=null; closeOver(); if(S && S.req && backup) showWait(); backup=false; },
   who: () => showCode('החלפת קבוצה – קוד מדריך', v=>guideCode(v)||v===CONFIG.TEACHER_PIN, () => { closeOver(); leave(); }),
-  /* the link itself opens the form; redraw only after the browser has followed it */
-  form: () => { S.feedback=S.feedback||{at:Date.now()}; save(); setTimeout(() => { if(S && phaseEnd()) drawEnd(); }, 300); },
+  form: () => { S.feedback=S.feedback||{at:Date.now()}; save(); drawEnd(); openForm(); }, formClose: () => closeForm(),
   toClass: () => tryClass($('#classcode').value.trim()),
   resume,
   backToClass: () => { closeLobby(); drawClass(); },
@@ -280,7 +288,7 @@ GuideCard.bind((id, ok, note) => { closeOver(); decide({id, ok, note}); });
 Sync.onStatus(s => document.querySelectorAll('.dot-sync').forEach(d => d.className='dot-sync '+s));
 async function release({c,g}){ try{ if(Sync.mine(await Sync.getClaim(c,g))) await Sync.claim(c,g,false); }catch(e){} }
 async function resume(){ if(busy || !saved) return; closeLobby(); session=saved; saved=null; await enter(); }
-function forget(){ [unwatch, unclaim].forEach(f => f && f()); unwatch=unclaim=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); }
+function forget(){ [unwatch, unclaim].forEach(f => f && f()); unwatch=unclaim=null; localStorage.removeItem(SESSION_KEY); session=null; S=null; guide={}; closeOver(); closeForm(true); }
 /* the guide moves this tablet to another group: the group is free for the next tablet */
 async function leave(){ const {c,g}=session; forget(); try{ await Sync.claim(c,g,false); }catch(e){} openLobby(c); }
 /* one tablet per group: the last one to enter plays, the other returns to the group screen */
@@ -303,9 +311,9 @@ async function enter(joined){
 function onGuide(v){
   const was = phaseEnd(), shut = STATION_ORDER.filter(locked); guide = v||{};
   const at = Sync.resetAt(guide, session.g);
-  if(at > (S.resetSeen||0)){ S=fresh(); closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
+  if(at > (S.resetSeen||0)){ S=fresh(); closeForm(true); closeOver(); closeSheet(); save(); draw(); showIntro(); return; }
   decide((guide.decisions||{})['g'+session.g]);
-  if(phaseEnd()!==was){ closeOver(); draw(); }
+  if(phaseEnd()!==was){ if(!phaseEnd()) closeForm(); closeOver(); draw(); }
   const changed = STATION_ORDER.filter(k => locked(k)!==shut.includes(k));
   if(changed.length && !phaseEnd()){ draw(); if(sheet && sheet.name==='item' && changed.includes(sheet.k)) drawSheet(true);
     const now = changed.filter(k => !locked(k)); if(now.length) toast(`המדריך פתח לקנייה: ${now.map(k=>STATIONS[k].full).join(', ')}. לחצו עליה כדי להמשיך.`); }

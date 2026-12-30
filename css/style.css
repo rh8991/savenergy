@@ -224,3 +224,6 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;color:inheri
 .jar.run .co2{animation:rise-co2 var(--t) linear forwards}.jar.run .flame{animation:out .5s var(--d) forwards}
 @keyframes rise-co2{to{transform:none}}
 @keyframes out{to{opacity:0}}
+
+#formview{position:fixed;inset:0;z-index:200;background:#fff;color:#1b1b1b;display:flex;flex-direction:column}#formview[hidden]{display:none}
+.formbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:3px solid var(--edge)}#formview iframe{flex:1;width:100%;border:0}

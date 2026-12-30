@@ -7,8 +7,8 @@ window.CONFIG = {
      בין לשוניות באותו מכשיר – מתאים לבדיקה בלבד. */
   FIREBASE_DB_URL: 'https://savenergy-68821-default-rtdb.europe-west1.firebasedatabase.app',
 
-  /* שאלון הסיום ב-Google Forms: הקישור שהקבוצות פותחות, והקישור לתשובות בדף המדריך */
-  FORM_URL: 'https://docs.google.com/forms/d/1nJqMdIwcENWbPU_BaJ8z6DRRIydDGpwPc1cmG6Pd7fo/viewform',
+  /* שאלון הסיום ב-Google Forms: הטופס שמוצג לקבוצות בתוך המשחק (הקישור הציבורי, /d/e/), והקישור לתשובות בדף המדריך */
+  FORM_URL: 'https://docs.google.com/forms/d/e/1FAIpQLSesOMWjCTR0hw5iufxVBdi4sHBOtu0e2kcOg6_NaFPmRxBV7w/viewform',
   FORM_ANSWERS_URL: 'https://docs.google.com/forms/d/1nJqMdIwcENWbPU_BaJ8z6DRRIydDGpwPc1cmG6Pd7fo/edit#responses',
 
   TEACHER_PIN: '1234',     // כניסה לדף המדריך
