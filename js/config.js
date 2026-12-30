@@ -7,6 +7,10 @@ window.CONFIG = {
      בין לשוניות באותו מכשיר – מתאים לבדיקה בלבד. */
   FIREBASE_DB_URL: 'https://savenergy-68821-default-rtdb.europe-west1.firebasedatabase.app',
 
+  /* שאלון הסיום ב-Google Forms: הקישור שהקבוצות פותחות, והקישור לתשובות בדף המדריך */
+  FORM_URL: 'https://docs.google.com/forms/d/1nJqMdIwcENWbPU_BaJ8z6DRRIydDGpwPc1cmG6Pd7fo/viewform',
+  FORM_ANSWERS_URL: 'https://docs.google.com/forms/d/1nJqMdIwcENWbPU_BaJ8z6DRRIydDGpwPc1cmG6Pd7fo/edit#responses',
+
   TEACHER_PIN: '1234',     // כניסה לדף המדריך
   BUDGET: 4200,            // שטרות לכל קבוצה: 35×100 + 14×50
   GROUPS: 8,               // כמה כפתורי קבוצות להציג (עד 16)
